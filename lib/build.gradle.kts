@@ -45,7 +45,8 @@ val buildSbpfLift = tasks.register<Exec>("buildSbpfLift") {
 }
 
 tasks.named<Test>("test") {
-    useJUnitPlatform()
+    // Benchmarks run only in the bench task.
+    useJUnitPlatform { excludeTags("bench") }
     dependsOn(buildSbpfLift)
     systemProperty("sbpf.ir", sbpfIr.path)
     // Without these inputs, tests would be considered UP-TO-DATE after a change to the lifter or runner.
@@ -55,4 +56,18 @@ tasks.named<Test>("test") {
         .withPropertyName("sbpfIrExamples").withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(sbpfIr.resolve("tests/programs/bin"))
         .withPropertyName("sbpfIrPrograms").withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
+// Synthetic workloads with run metrics (machine/stats): JSON reports in build/metrics. Not part of build or CI, and
+// independent of sbpf-lift: the workloads are built in Kotlin.
+tasks.register<Test>("bench") {
+    description = "Runs the metrics benchmarks and writes their reports to build/metrics."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("bench") }
+    systemProperty("sbpf.metrics", layout.buildDirectory.dir("metrics").get().asFile.path)
+    // Timings differ on every run, so a benchmark is never up to date.
+    outputs.upToDateWhen { false }
+    testLogging { showStandardStreams = true }
 }
