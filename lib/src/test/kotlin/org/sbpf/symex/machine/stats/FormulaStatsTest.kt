@@ -6,6 +6,7 @@ import org.sbpf.symex.ir.BinOp
 import org.sbpf.symex.ir.CmpOp
 import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Expr
+import org.sbpf.symex.ir.ExtOp
 import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.Stmt
 import org.sbpf.symex.ir.Width
@@ -200,6 +201,26 @@ class FormulaStatsTest {
         )
         assertEquals(1, stats.f.uniqueReadingLog.count)
         assertEquals(1, stats.f.storedValueDepth.count)
+    }
+
+    // r5 = a stack byte at a symbolic address (a read of mem); stored at another symbolic address, or a constant
+    // stored instead; then a third symbolic load, branched on. The read behind r5 is inside the log of the branched
+    // read, so it reaches the solver too: one read more than with the constant.
+    private fun readsWhenStoring(value: Expr): Int {
+        val at = { offset: Long -> bin(BinOp.Add, bin(BinOp.Add, reg(10), imm(offset.toULong())), reg(3)) }
+        return measure(
+            load(0, 3, Width.W8, reg(2)),
+            load(1, 5, Width.W8, at(-0x300L)),
+            store(2, Width.W8, at(-0x200L), value),
+            load(3, 6, Width.W8, at(-0x100L)),
+            exit = branchOnZero(6),
+        ).f.queryReadings.max
+    }
+
+    @Test
+    fun readsInLogsReachTheSolver() {
+        val constant = readsWhenStoring(imm(7uL, Width.W8))
+        assertEquals(constant + 1, readsWhenStoring(Expr.Ext(ExtOp.Trunc, Width.W8, reg(5))))
     }
 
     // A store to an unmapped address ends in an AccessViolation and stores nothing: no stored value is counted.

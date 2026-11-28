@@ -7,6 +7,9 @@ import org.usvm.UCollectionReading
 import org.usvm.UIsExpr
 import org.usvm.collection.array.UAllocatedArrayReading
 import org.usvm.collection.array.UInputArrayReading
+import org.usvm.memory.UPinpointUpdateNode
+import org.usvm.memory.URangedUpdateNode
+import org.usvm.memory.USymbolicCollectionUpdates
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
@@ -17,7 +20,8 @@ import java.util.WeakHashMap
 // its distinct nodes, not of a tree. Depth counts every node (bitvector operations, ite, boolean connectives).
 // A collection read is not a KApp: its address part (the index, and the array reference of an input array) is
 // walked like arguments, and its update log is measured separately, as the length of the log it carries into the
-// solver. Values inside the log are not walked.
+// solver. Depth and size do not include the log. The reads of a query do: usvm translates the whole log, so the
+// reads in it (in the keys, guards and values of its writes, and in the source of a copy) reach the solver too.
 //
 // Every walk visits all distinct nodes of its formulas: the size and the reads of a query need them, so a query is
 // walked whole even when it repeats the constraints of an earlier one. Only depths, unique terms and the reads seen
@@ -68,12 +72,55 @@ internal class FormulaWalker {
             depth = maxOf(depth, depths.getValue(root))
         }
         if (queryReads) {
+            readings += readingsInLogs(readings, visited = state.keys)
             for (reading in readings) {
                 if (seenReadings.add(reading)) uniqueReadingLog.add(logLength(reading))
             }
         }
         return Shape(depth, state.size, readings)
     }
+
+    // Reads nested in the logs of the given reads, transitively; visited are the terms already walked.
+    private fun readingsInLogs(
+        readings: List<UCollectionReading<*, *, *>>,
+        visited: Set<KExpr<*>>,
+    ): List<UCollectionReading<*, *, *>> {
+        val seen: MutableSet<KExpr<*>> = Collections.newSetFromMap(IdentityHashMap())
+        seen += visited
+        val found = mutableListOf<UCollectionReading<*, *, *>>()
+        val work = ArrayDeque<KExpr<*>>()
+        readings.forEach { work += logTerms(it.collection.updates) }
+        while (work.isNotEmpty()) {
+            val expr = work.removeLast()
+            if (!seen.add(expr)) continue
+            if (expr is UCollectionReading<*, *, *>) {
+                found += expr
+                work += logTerms(expr.collection.updates)
+            }
+            work += children(expr)
+        }
+        return found
+    }
+
+    // The terms a log puts into the solver: keys, guards and values of its writes, the logs of copy sources.
+    private fun logTerms(updates: USymbolicCollectionUpdates<*, *>): List<KExpr<*>> = updates.flatMap { node ->
+        when (node) {
+            is UPinpointUpdateNode<*, *> -> keyTerms(node.key) + node.guard + pinpointValue(node)
+            is URangedUpdateNode<*, *, *, *> -> listOf(node.guard) + logTerms(node.sourceCollection.updates)
+        }
+    }.toList()
+
+    // A key is a term (allocated arrays) or a pair of a reference and an index (input arrays).
+    private fun keyTerms(key: Any?): List<KExpr<*>> = when (key) {
+        is KExpr<*> -> listOf(key)
+        is Pair<*, *> -> listOfNotNull(key.first as? KExpr<*>, key.second as? KExpr<*>)
+        else -> emptyList()
+    }
+
+    // The value field is internal to usvm; value(key, null) returns it uncomposed.
+    @Suppress("UNCHECKED_CAST")
+    private fun pinpointValue(node: UPinpointUpdateNode<*, *>): KExpr<*> =
+        (node as UPinpointUpdateNode<Any?, *>).value(node.key, null)
 
     // Depth of a value that is not a query (a register, a stored value): its reads are not solver reads.
     fun depth(expr: KExpr<*>): Int = walk(listOf(expr), queryReads = false).depth
