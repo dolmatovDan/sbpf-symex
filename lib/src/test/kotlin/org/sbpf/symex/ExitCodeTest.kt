@@ -27,7 +27,8 @@ class ExitCodeTest {
                 val bytes = (0 until 8).map { ((code shr (8 * it)) and 0xFFuL).toInt() }
                 val ix = "00" + bytes.joinToString("") { "%02x".format(it) }
                 val overrides = mapOf("instruction_data" to JsonPrimitive(ix))
-                val path = SbpfMachine(module, input = runner.inputOf(template, overrides)).use { it.results() }.single()
+                val input = runner.inputOf(template, overrides)
+                val path = SbpfMachine(module, input = input).use { it.results() }.single()
                 assertEquals(runner.run(template, 3, overrides).error, path.error, "r0 = 0x${code.toString(16)}")
             }
         }

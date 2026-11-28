@@ -1,8 +1,8 @@
 package org.sbpf.symex.machine.memory
 
 import org.sbpf.symex.ir.BinOp
-import org.sbpf.symex.ir.ExtOp
 import org.sbpf.symex.ir.Expr
+import org.sbpf.symex.ir.ExtOp
 import org.sbpf.symex.ir.Stmt
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.PROGRAM_ID
@@ -99,6 +99,21 @@ class AccountAccessTest {
             assertEquals(2, states.size)
             val violation = states.single { it.result is SbpfResult.AccessViolation }
             assertEquals("AccountDataTooSmall", violation.toPathResult().error)
+        }
+    }
+
+    // A symbolic address that is either in a read-only account's data (k = 0) or far past the input (k >= 1): the
+    // runtime names these violations differently, so they are two paths, one name each.
+    @Test
+    fun symbolicViolationsAreSplitByName() {
+        val ir = program(
+            load(0, 3, Width.W8, reg(2)),
+            assign(1, 4, bin(BinOp.Mul, reg(3), imm(0x1000000uL))),
+            store(2, Width.W8, bin(BinOp.Add, at(1, 96), reg(4)), imm(1uL, Width.W8)),
+        )
+        SbpfMachine(ir, input = input(writable = false, owned = true, ix = BytesMode.Symbolic(1))).use { machine ->
+            val errors = machine.analyze().map { it.toPathResult().error }
+            assertEquals(listOf("ProgramFailedToComplete", "ReadonlyDataModified"), errors.sortedBy { it })
         }
     }
 

@@ -10,6 +10,7 @@ import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.memory.DEFAULT_HEAP_SIZE
 import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.memory.accessCondition
+import org.sbpf.symex.machine.memory.accountSpaceConditions
 import org.sbpf.symex.machine.memory.initializeMemory
 import org.sbpf.symex.machine.memory.loadConst
 import org.sbpf.symex.machine.memory.loadSymbolic
@@ -119,9 +120,9 @@ class SbpfInterpreter(
     // A failing access ends the path with AccessViolation, like a trap: the path is alive, the error is its result.
     // A constant address is checked in Kotlin (onConst returns false on a violation) and takes one side; a symbolic
     // one forks on the bounds condition, and the access itself happens inside the fork block, on the valid side.
-    // A store that would grow an account's data (the runtime lets it through) is not modeled: with a constant address
-    // it is an error of the machine, with a symbolic one a separate fork ends that side as Unsupported, so that the
-    // AccessViolation side never covers runs the runner completes.
+    // A store that would grow an account's data (the runtime lets it through) is not modeled: the path ends as
+    // Unsupported (with a symbolic address, a separate fork first), so that the AccessViolation side never covers runs
+    // the runner completes.
     private fun memoryAccess(
         scope: SbpfStepScope,
         pc: Int,
@@ -137,8 +138,11 @@ class SbpfInterpreter(
         if (constAddr != null) {
             scope.doWithState {
                 if (onConst(constAddr)) return@doWithState
-                if (store && layout.isGrowth(constAddr, n)) throw NotImplementedError(growthUnsupported(pc))
-                result = SbpfResult.AccessViolation(addr, n, store)
+                result = if (store && layout.isGrowth(constAddr, n)) {
+                    SbpfResult.Unsupported(growthUnsupported(pc))
+                } else {
+                    SbpfResult.AccessViolation(addr, n, store)
+                }
             }
             return
         }
@@ -151,11 +155,23 @@ class SbpfInterpreter(
                 ) ?: return
             }
         }
-        scope.fork(
-            layout.accessCondition(ctx, addr, n, store),
-            blockOnTrueState = { onSymbolic() },
-            blockOnFalseState = { result = SbpfResult.AccessViolation(addr, n, store) },
-        )
+        val inBounds = layout.accessCondition(ctx, addr, n, store)
+        val spaces = layout.accountSpaceConditions(ctx, addr, n)
+        if (spaces.isEmpty()) {
+            scope.fork(
+                inBounds,
+                blockOnTrueState = { onSymbolic() },
+                blockOnFalseState = { result = SbpfResult.AccessViolation(addr, n, store) },
+            )
+            return
+        }
+        // The runtime names a violation after the account whose address space holds the access, otherwise it is
+        // ProgramFailedToComplete: the violating side is split by those classes, so that every path has one name.
+        val violation = ctx.mkNot(inBounds)
+        val classes = spaces + ctx.mkNot(ctx.mkOr(spaces))
+        val access: SbpfState.() -> Unit = { onSymbolic() }
+        val violate: SbpfState.() -> Unit = { result = SbpfResult.AccessViolation(addr, n, store) }
+        scope.forkMulti(listOf(inBounds to access) + classes.map { ctx.mkAnd(violation, it) to violate })
     }
 
     private fun growthUnsupported(pc: Int) =

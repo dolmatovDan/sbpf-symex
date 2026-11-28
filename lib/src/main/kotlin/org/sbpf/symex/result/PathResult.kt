@@ -13,6 +13,7 @@ import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.memory.accountField
 import org.sbpf.symex.machine.memory.initialInputByte
 import org.sbpf.symex.machine.memory.inputByte
+import org.sbpf.symex.machine.memory.inputValue
 import org.sbpf.symex.machine.memory.memoryModel
 import org.sbpf.symex.machine.registers
 import org.sbpf.symex.machine.traceValues
@@ -94,7 +95,7 @@ private fun SbpfState.accounts(after: Boolean): List<AccountResult> {
             AccountResult(
                 key = key,
                 owner = bytes(laid.owner, InputSpec.PUBKEY_SIZE),
-                lamports = littleEndian(bytes(laid.lamports, 8)),
+                lamports = valueOf(inputValue(laid.lamports, 8)),
                 data = bytes(laid.data, laid.dataLength),
                 executable = spec.executable,
             )
@@ -109,9 +110,6 @@ private fun SbpfState.accounts(after: Boolean): List<AccountResult> {
         }
     }
 }
-
-private fun littleEndian(bytes: ByteArray): ULong =
-    bytes.foldIndexed(0uL) { i, acc, byte -> acc or ((byte.toULong() and 0xFFuL) shl (8 * i)) }
 
 // InstructionError::from(u64) (solana-instruction-error 2.5.0): builtin errors are their number shifted left by 32
 // (solana-program-error 3.0.1), a value with the upper 32 bits clear is Custom, anything else InvalidError.
