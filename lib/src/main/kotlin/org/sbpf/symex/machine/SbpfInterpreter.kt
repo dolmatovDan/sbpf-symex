@@ -156,7 +156,7 @@ class SbpfInterpreter(
             }
         }
         val inBounds = layout.accessCondition(ctx, addr, n, store)
-        val spaces = layout.accountSpaceConditions(ctx, addr, n)
+        val spaces = layout.accountSpaceConditions(ctx, addr, n, store).values.toList()
         if (spaces.isEmpty()) {
             scope.fork(
                 inBounds,
@@ -166,7 +166,7 @@ class SbpfInterpreter(
             return
         }
         // The runtime names a violation after the account whose address space holds the access, otherwise it is
-        // ProgramFailedToComplete: the violating side is split by those classes, so that every path has one name.
+        // ProgramFailedToComplete: the violating side is split by name, so that every path has one.
         val violation = ctx.mkNot(inBounds)
         val classes = spaces + ctx.mkNot(ctx.mkOr(spaces))
         val access: SbpfState.() -> Unit = { onSymbolic() }

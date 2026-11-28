@@ -155,15 +155,20 @@ class MemoryLayout(
     // ProgramFailedToComplete. A store the program may make there either succeeds or grows the data (isGrowth), so it
     // never reaches here.
     fun accessViolationName(addr: ULong, n: Int, store: Boolean): String {
-        val entry = accountDataRange(addr, n) ?: return "ProgramFailedToComplete"
+        val entry = accountDataRange(addr, n) ?: return PROGRAM_FAILED
+        return checkNotNull(violationNameIn(entry, store)) {
+            "a store at 0x${addr.toString(16)} into data the program may change"
+        }
+    }
+
+    // The name of a violation inside the address space of the full account at `entry`, or null for a store into data
+    // the program may change: such a store succeeds or grows the data, it is never a violation.
+    fun violationNameIn(entry: Int, store: Boolean): String? {
         val account = (input.entries[entry] as InputEntry.Account).spec
         val canChange = input.canChangeData(account)
         return when {
             store && !account.isWritable -> "ReadonlyDataModified"
-            store -> {
-                check(!canChange) { "a store at 0x${addr.toString(16)} into data the program may change" }
-                "ExternalAccountDataModified"
-            }
+            store -> if (canChange) null else "ExternalAccountDataModified"
             canChange -> "InvalidRealloc"
             else -> "AccountDataTooSmall"
         }
@@ -218,19 +223,31 @@ fun key(addr: ULong): Int {
     return (slot.toInt() shl OFFSET_BITS) or offset.toInt()
 }
 
-// Per full account entry: the access [addr, addr + n) lies entirely in the account's address space
-// [data, data + data_len + 10240), where the runtime names an access violation after the account (accessViolationName).
-// The spaces do not overlap.
-fun MemoryLayout.accountSpaceConditions(ctx: SbpfContext, addr: UExpr<UBvSort>, n: Int): List<UBoolExpr> = with(ctx) {
-    input.layout.entries.filterIsInstance<InputLayout.AccountEntry>()
-        .filter { it.spaceEnd - it.data >= n }
-        .map {
-            mkAnd(
-                mkBvUnsignedGreaterOrEqualExpr(addr, mkBv((MM_INPUT_START + it.data.toULong()).toLong(), 64u)),
-                mkBvUnsignedLessOrEqualExpr(addr, mkBv((MM_INPUT_START + (it.spaceEnd - n).toULong()).toLong(), 64u)),
+// Per violation name: the access [addr, addr + n) lies entirely in the address space [data, data + data_len + 10240)
+// of an account where the runtime gives a violation that name (accessViolationName). The spaces do not overlap.
+// Grouped by the name the runtime gives to a violation there (violationNameIn): one condition per name, at most two
+// per access kind, so that splitting a violation by name costs a few solver checks however many accounts there are.
+fun MemoryLayout.accountSpaceConditions(
+    ctx: SbpfContext,
+    addr: UExpr<UBvSort>,
+    n: Int,
+    store: Boolean,
+): Map<String, UBoolExpr> = with(ctx) {
+    input.layout.entries.withIndex()
+        .mapNotNull { (index, laid) -> (laid as? InputLayout.AccountEntry)?.let { index to it } }
+        .filter { (_, laid) -> laid.spaceEnd - laid.data >= n }
+        .mapNotNull { (index, laid) ->
+            val name = violationNameIn(index, store) ?: return@mapNotNull null
+            name to mkAnd(
+                mkBvUnsignedGreaterOrEqualExpr(addr, mkBv((MM_INPUT_START + laid.data.toULong()).toLong(), 64u)),
+                mkBvUnsignedLessOrEqualExpr(addr, mkBv((MM_INPUT_START + (laid.spaceEnd - n).toULong()).toLong(), 64u)),
             )
         }
+        .groupBy({ it.first }, { it.second })
+        .mapValues { (_, spaces) -> mkOr(spaces) }
 }
+
+private const val PROGRAM_FAILED = "ProgramFailedToComplete"
 
 // The same mapping for a symbolic address: bits 32..35 (the slot) over bits 0..27 (the offset). It agrees with key
 // exactly on the addresses accessCondition allows: there the dropped bits 28..31 and 36..63 are zero.
