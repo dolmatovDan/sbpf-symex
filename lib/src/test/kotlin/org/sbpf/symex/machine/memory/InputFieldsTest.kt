@@ -137,14 +137,24 @@ class InputFieldsTest {
         }
     }
 
-    // A duplicate entry has no symbols of its own; its pointer and fields are the original's.
+    // A duplicate entry has no symbols of its own: its 8 bytes are the index of the original, then zeros, and its
+    // account pointer is the original's. Two accounts without data (at r1 + 8 and r1 + 10344) and a duplicate of the
+    // second (at r1 + 20680, the input ends with three pointers).
     @Test
-    fun duplicateReadsTheOriginal() {
-        val ir = program(load(0, 3, Width.W64, at(1, 8 + 10336)))
-        SbpfMachine(ir, input = inputWith(account(data = BytesMode.Symbolic(0)), InputEntry.Duplicate(0))).use { m ->
-            val state = m.analyze().single()
-            assertTrue(state.memoryModel.accounts[1] == null)
-            assertEquals(0L, (state.register(3) as KBitVec64Value).longValue, "index of the first entry, then zeros")
+    fun duplicateOfTheSecondAccount() {
+        val input = inputWith(
+            account(data = BytesMode.Symbolic(0)),
+            account(data = BytesMode.Symbolic(0)),
+            InputEntry.Duplicate(1),
+        )
+        val pointers = input.layout.pointersOffset.toLong()
+        val ir = program(load(0, 3, Width.W64, at(1, 20680)), load(1, 4, Width.W64, at(1, pointers + 16)))
+        SbpfMachine(ir, input = input).use { machine ->
+            val state = machine.analyze().single()
+            assertTrue(state.memoryModel.accounts[2] == null)
+            assertEquals(1L, (state.register(3) as KBitVec64Value).longValue, "index of the original, then zeros")
+            val original = MM_INPUT_START + 10344uL
+            assertEquals(original.toLong(), (state.register(4) as KBitVec64Value).longValue, "the original's pointer")
         }
     }
 

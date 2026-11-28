@@ -9,21 +9,23 @@ import org.sbpf.symex.machine.memory.decodeBase58
 import org.sbpf.symex.machine.memory.inputByte
 import org.sbpf.symex.machine.memory.inputValue
 import org.sbpf.symex.machine.memory.memoryModel
+import org.sbpf.symex.machine.memory.pubkeyValue
 import org.usvm.UBoolExpr
 import org.usvm.UBvSort
 import org.usvm.UExpr
 import java.math.BigInteger
 
 // What the runtime checks after the program exits with r0 = 0, before it commits the accounts (memory-notes.md, 4):
-// it reads lamports, data_len and owner back from the input region of each full entry (deserialize_parameters_for_
-// abiv1, serialization.rs:612-698) and applies the rules of instruction_accounts.rs, then requires the lamports of
-// the instruction to balance (transaction.rs:483-489); Mollusk then checks rent (rent.rs, rent_calculator.rs). Each
-// rule is a fork: the side that breaks it ends with the error the runner reports, the original continues on the side
-// that keeps it. Returns false when no path is left past the checks: the original took a breaking side.
+// it reads lamports, data_len and owner back from the input region of each full entry
+// (deserialize_parameters_for_abiv1, serialization.rs:612-698) and applies the rules of instruction_accounts.rs, then
+// requires the lamports of the instruction to balance (transaction.rs:483-489); Mollusk then checks rent (rent.rs,
+// rent_calculator.rs). Each rule is a fork: the side that breaks it ends with the error the runner reports, the
+// original continues on the side that keeps it. Returns false when no path is left past the checks: the original took
+// a breaking side.
 fun SbpfStepScope.runtimeChecks(ctx: SbpfContext): Boolean {
     val input = calcOnState { memoryModel.layout.input }
     val accounts = input.layout.entries.mapIndexedNotNull { index, laid ->
-        val spec = (input.entries[index] as? InputEntry.Account)?.spec ?: return@mapIndexedNotNull null
+        if (input.entries[index] !is InputEntry.Account) return@mapIndexedNotNull null
         calcOnState { AccountState(this, index, laid as InputLayout.AccountEntry, input) }
     }
     for (account in accounts) {
@@ -50,10 +52,13 @@ private class AccountState(state: SbpfState, val entry: Int, laid: InputLayout.A
     val lamportsBefore = state.accountField(entry, AccountField.Lamports)
     val lamportsAfter = state.inputValue(laid.lamports, 8)
     val dataLenAfter = state.inputValue(laid.dataLen, 8)
-    val ownerBefore: UExpr<UBvSort> = state.ctx.pubkey(spec.owner)
+    val ownerBefore: UExpr<UBvSort> = state.ctx.pubkeyValue(spec.owner)
     val ownerAfter = state.inputValue(laid.owner, InputSpec.PUBKEY_SIZE)
-    val dataZero: UBoolExpr = with(state.ctx) {
-        mkAnd(List(laid.dataLength) { mkEq(state.inputByte(laid.data + it), mkBv(0.toByte())) })
+    // Needed only for an account the program may reassign: reading the whole data on every exit would be wasted.
+    val dataZero: UBoolExpr by lazy {
+        with(state.ctx) {
+            mkAnd(List(laid.dataLength) { mkEq(state.inputByte(laid.data + it), mkBv(0.toByte())) })
+        }
     }
 
     // In the order of deserialization: lamports, data_len, then owner last, so that the changes before it happen on
@@ -97,7 +102,7 @@ private class AccountState(state: SbpfState, val entry: Int, laid: InputLayout.A
         val zero = mkBv(0L, 64u)
         val minimum = mkBv((ACCOUNT_STORAGE_OVERHEAD + dataLength) * LAMPORTS_PER_BYTE_FOR_EXEMPTION, 64u)
         mkOr(
-            mkEq(key, pubkey(INCINERATOR)),
+            mkEq(key, pubkeyValue(INCINERATOR)),
             mkEq(lamportsAfter, zero),
             mkBvUnsignedGreaterOrEqualExpr(lamportsAfter, minimum),
             mkAnd(
@@ -113,10 +118,6 @@ private fun SbpfStepScope.fork(ok: UBoolExpr, error: String): Unit? =
     fork(ok, blockOnFalseState = { result = SbpfResult.InstructionError(error) })
 
 private fun SbpfContext.mkBvSortWide() = mkBvSort(128u)
-
-// A public key as the 256-bit value the key field holds: the byte at the lowest address is the least significant.
-private fun SbpfContext.pubkey(bytes: ByteArray): UExpr<UBvSort> =
-    mkBv(BigInteger(1, bytes.reversedArray()), mkBvSort(256u))
 
 private fun SbpfContext.wide(x: UExpr<UBvSort>): UExpr<UBvSort> = mkBvZeroExtensionExpr(64, x)
 

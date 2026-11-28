@@ -85,8 +85,8 @@ class AccountAccessTest {
         assertEquals("ReadonlyDataModified", errorOf(writable = false, owned = true, storeIntoSpare))
     }
 
-    // Symbolic offset 0..15 into the data of a read-only foreign account: inside the data the load succeeds, past it
-    // the violation is named after the account.
+    // Symbolic offset 0..15 into the data of a writable foreign account (the program may not change it): inside the
+    // data the load succeeds, past it the violation is named after the account.
     @Test
     fun symbolicLoadPastData() {
         val ir = program(

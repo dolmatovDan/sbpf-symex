@@ -123,7 +123,7 @@ class MemoryLayout(
             add(inputPiece(RegionKind.InputBuffer, bufferStart, entry.data, writable = true))
             val account = (input.entries[index] as InputEntry.Account).spec
             add(inputPiece(RegionKind.AccountData(index), entry.data, entry.spare, input.canChangeData(account)))
-            bufferStart = entry.spare + InputLayout.MAX_PERMITTED_DATA_INCREASE
+            bufferStart = entry.spaceEnd
         }
         add(inputPiece(RegionKind.InputBuffer, bufferStart, layout.size, writable = true))
     }.filter { it.size > 0uL }
@@ -139,15 +139,34 @@ class MemoryLayout(
         filter: (MemoryRegion) -> Boolean = { true },
     ): MemoryRegion? = regions.firstOrNull { filter(it) && it.contains(addr, n) && (it.writable || !store) }
 
-    // The full account entry whose address space [data, data + data_len + 10240) holds addr, or null. The runtime
-    // names an access violation there after the account (vm.rs:393-440, memory-notes.md 3.3).
-    fun accountDataRange(addr: ULong): Int? {
+    // The full account entry whose address space [data, data + data_len + 10240) holds the whole access
+    // [addr, addr + n), or null. The runtime names an access violation there after the account (vm.rs:393-440).
+    fun accountDataRange(addr: ULong, n: Int = 1): Int? {
         if (addr < MM_INPUT_START) return null
         val offset = addr - MM_INPUT_START
         return input.layout.entries.indexOfFirst {
             it is InputLayout.AccountEntry && offset >= it.data.toULong() &&
-                offset < (it.spare + InputLayout.MAX_PERMITTED_DATA_INCREASE).toULong()
+                offset + n.toULong() <= it.spaceEnd.toULong()
         }.takeIf { it >= 0 }
+    }
+
+    // The name the runtime gives to an access violation of n bytes at addr (memory-notes.md, 3.3): inside an
+    // account's address space it depends on what the program may do with the data, elsewhere it is
+    // ProgramFailedToComplete. A store the program may make there either succeeds or grows the data (isGrowth), so it
+    // never reaches here.
+    fun accessViolationName(addr: ULong, n: Int, store: Boolean): String {
+        val entry = accountDataRange(addr, n) ?: return "ProgramFailedToComplete"
+        val account = (input.entries[entry] as InputEntry.Account).spec
+        val canChange = input.canChangeData(account)
+        return when {
+            store && !account.isWritable -> "ReadonlyDataModified"
+            store -> {
+                check(!canChange) { "a store at 0x${addr.toString(16)} into data the program may change" }
+                "ExternalAccountDataModified"
+            }
+            canChange -> "InvalidRealloc"
+            else -> "AccountDataTooSmall"
+        }
     }
 
     // Data of the accounts the program may change, as [start, end), with the end of their address space (data, then
@@ -155,9 +174,8 @@ class MemoryLayout(
     private val changeableData: List<Triple<ULong, ULong, ULong>> = input.layout.entries.mapIndexedNotNull { i, laid ->
         val account = (input.entries[i] as? InputEntry.Account)?.spec ?: return@mapIndexedNotNull null
         if (laid !is InputLayout.AccountEntry || !input.canChangeData(account)) return@mapIndexedNotNull null
-        val start = MM_INPUT_START + laid.data.toULong()
-        val end = MM_INPUT_START + laid.spare.toULong()
-        Triple(start, end, end + InputLayout.MAX_PERMITTED_DATA_INCREASE.toULong())
+        val at = { offset: Int -> MM_INPUT_START + offset.toULong() }
+        Triple(at(laid.data), at(laid.spare), at(laid.spaceEnd))
     }
 
     // A store of n bytes at addr the runtime would let grow the data of an account (the access violation handler,

@@ -137,7 +137,7 @@ class SbpfInterpreter(
         if (constAddr != null) {
             scope.doWithState {
                 if (onConst(constAddr)) return@doWithState
-                if (store && layout.isGrowth(constAddr, n)) throw NotImplementedError(growth(pc))
+                if (store && layout.isGrowth(constAddr, n)) throw NotImplementedError(growthUnsupported(pc))
                 result = SbpfResult.AccessViolation(addr, n, store)
             }
             return
@@ -147,7 +147,7 @@ class SbpfInterpreter(
             if (growth != ctx.falseExpr) {
                 scope.fork(
                     ctx.mkNot(growth),
-                    blockOnFalseState = { result = SbpfResult.Unsupported(growth(pc)) },
+                    blockOnFalseState = { result = SbpfResult.Unsupported(growthUnsupported(pc)) },
                 ) ?: return
             }
         }
@@ -158,12 +158,13 @@ class SbpfInterpreter(
         )
     }
 
-    private fun growth(pc: Int) =
+    private fun growthUnsupported(pc: Int) =
         "pc $pc: a store into the realloc spare of an account (growing its data) is not supported yet"
 
     // There are no calls yet, so return is always from the entry point. The path is alive: it finished, it is not
     // infeasible. A nonzero r0 is the program's error code: the runtime stops there, before it looks at the accounts
-    // (vm.rs:359-362); with a symbolic r0 both sides are paths.
+    // (vm.rs:359-362); with a symbolic r0 both sides are paths. With r0 = 0 the runtime then checks the accounts the
+    // program left (RuntimeChecks.kt); the path is Exited only past those checks.
     private fun visitReturn(scope: SbpfStepScope) {
         val r0 = scope.calcOnState { memory.stack.readRegister(0, ctx.bv64Sort) }
         scope.fork(

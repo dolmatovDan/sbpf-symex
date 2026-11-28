@@ -116,9 +116,11 @@ class InputLayout(private val spec: InputSpec) {
         val dataLen: Int get() = start + 80
         val data: Int get() = start + HEADER_SIZE
 
-        // The realloc spare follows the data; the VM maps no region there.
+        // The realloc spare follows the data; the VM maps no region there. The data and the spare are the account's
+        // address space, [data, spaceEnd).
         val spare: Int get() = data + dataLength
-        val rentEpoch: Int get() = spare + MAX_PERMITTED_DATA_INCREASE + pad8(dataLength)
+        val spaceEnd: Int get() = spare + MAX_PERMITTED_DATA_INCREASE
+        val rentEpoch: Int get() = spaceEnd + pad8(dataLength)
         override val end: Int get() = rentEpoch + 8
     }
 
@@ -205,7 +207,7 @@ class InputLayout(private val spec: InputSpec) {
                     offset < laid.dataLen -> InputFieldKind.Lamports
                     offset < laid.data -> InputFieldKind.DataLen
                     offset < laid.spare -> InputFieldKind.Data
-                    offset < laid.spare + MAX_PERMITTED_DATA_INCREASE -> InputFieldKind.Spare
+                    offset < laid.spaceEnd -> InputFieldKind.Spare
                     offset < laid.rentEpoch -> InputFieldKind.Padding
                     else -> InputFieldKind.RentEpoch
                 }

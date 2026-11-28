@@ -6,11 +6,14 @@ import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Expr
 import org.sbpf.symex.ir.Fault
 import org.sbpf.symex.ir.Width
+import org.sbpf.symex.machine.memory.BytesMode
+import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.result.PathStatus
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 // Machine mechanics on hand-built IR. Instruction semantics are checked by DiffTest against the runner.
 class SbpfMachineTest {
@@ -191,6 +194,22 @@ class SbpfMachineTest {
     }
 
     // A trap ends the path with its error; the VM records the instruction before failing on it.
+    // With a symbolic r0 both sides of the exit are paths: success with r0 = 0 and the error code otherwise.
+    @Test
+    fun symbolicExitCode() {
+        val ir = program(load(0, 0, Width.W8, reg(2)))
+        val paths = SbpfMachine(ir, recordTrace = true, input = InputSpec(PROGRAM_ID, BytesMode.Symbolic(1)))
+            .use { it.results() }
+        assertEquals(2, paths.size)
+        val success = paths.single { it.status == PathStatus.Success }
+        assertEquals(0uL, success.registers[0])
+        val failure = paths.single { it.status == PathStatus.Failure }
+        val code = failure.registers[0]
+        assertTrue(code in 1uL..255uL)
+        assertEquals("Custom($code)", failure.error)
+        assertEquals("exit with r0 = 0x${code.toString(16)}", failure.detail)
+    }
+
     @Test
     fun trapUnsupportedInstruction() {
         val ir = module(

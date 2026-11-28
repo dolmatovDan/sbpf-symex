@@ -11,6 +11,7 @@ import org.sbpf.symex.machine.memory.Field
 import org.sbpf.symex.machine.memory.InputEntry
 import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.memory.accountField
+import org.sbpf.symex.machine.memory.decodeBase58
 import org.sbpf.symex.machine.memory.inputValue
 import org.sbpf.symex.result.PathStatus
 import org.sbpf.symex.result.toPathResult
@@ -33,9 +34,10 @@ class RuntimeChecksTest {
         data: ByteArray = ByteArray(8),
         writable: Boolean = true,
         owned: Boolean = true,
+        keyBytes: ByteArray = ByteArray(32) { key.toByte() },
     ) = InputEntry.Account(
         AccountSpec(
-            Field.Concrete(ByteArray(32) { key.toByte() }),
+            Field.Concrete(keyBytes),
             if (owned) PROGRAM_ID else other,
             lamports,
             BytesMode.Concrete(data),
@@ -123,6 +125,10 @@ class RuntimeChecksTest {
         assertEquals(null, errorOf(poor, *transfer(1_000_000)), "drained to 0")
         val empty = inputOf(account(1), account(2, lamports = Field.Concrete(0uL)))
         assertEquals("InsufficientFundsForRent", errorOf(empty, *transfer(100)), "an empty account gets too little")
+        // The incinerator is exempt from the check: the same transfer into it passes.
+        val incinerator = decodeBase58("1nc1nerator11111111111111111111111111111111")
+        val burn = inputOf(account(1), account(2, lamports = Field.Concrete(0uL), keyBytes = incinerator))
+        assertEquals(null, errorOf(burn, *transfer(100)), "into the incinerator")
         val below = inputOf(account(1), account(2, lamports = Field.Concrete(500_000uL)))
         assertEquals(null, errorOf(below, *transfer(100)), "below the minimum before, more after")
     }
@@ -141,6 +147,7 @@ class RuntimeChecksTest {
         val input = inputOf(account(1, lamports = Field.Symbolic, owned = false), ix = BytesMode.Symbolic(1))
         SbpfMachine(ir, input = input).use { machine ->
             val states = machine.analyze()
+            assertEquals(3, states.size)
             val outcomes = states.associateBy { it.toPathResult().error }
             assertEquals(setOf(null, "ExternalAccountLamportSpend", "UnbalancedInstruction"), outcomes.keys)
             fun lamports(state: SbpfState, after: Boolean): ULong {

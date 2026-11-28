@@ -1,8 +1,8 @@
 package org.sbpf.symex.result
 
 import org.sbpf.symex.ir.BinOp
-import org.sbpf.symex.ir.ExtOp
 import org.sbpf.symex.ir.Expr
+import org.sbpf.symex.ir.ExtOp
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.PROGRAM_ID
 import org.sbpf.symex.machine.assign
@@ -10,15 +10,15 @@ import org.sbpf.symex.machine.at
 import org.sbpf.symex.machine.bin
 import org.sbpf.symex.machine.imm
 import org.sbpf.symex.machine.load
-import org.sbpf.symex.machine.pathOf
-import org.sbpf.symex.machine.program
-import org.sbpf.symex.machine.reg
-import org.sbpf.symex.machine.store
 import org.sbpf.symex.machine.memory.AccountSpec
 import org.sbpf.symex.machine.memory.BytesMode
 import org.sbpf.symex.machine.memory.Field
 import org.sbpf.symex.machine.memory.InputEntry
 import org.sbpf.symex.machine.memory.InputSpec
+import org.sbpf.symex.machine.pathOf
+import org.sbpf.symex.machine.program
+import org.sbpf.symex.machine.reg
+import org.sbpf.symex.machine.store
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -71,6 +71,14 @@ class AccountsResultTest {
         assertContentEquals(ByteArray(32), b.owner)
         assertEquals(1_000_100uL, b.lamports)
         assertContentEquals(ByteArray(0), b.data)
+    }
+
+    // The runtime does not take the key back from the input: a key the program overwrote stays the original.
+    @Test
+    fun keyIsNotTakenBack() {
+        val path = pathOf(program(store(0, Width.W64, at(1, 16), imm(0x5555555555555555uL))), input())
+        assertEquals(PathStatus.Success, path.status)
+        assertContentEquals(key0, path.accounts[0].key)
     }
 
     // The same writes, then exit with r0 = 1: the runtime rolls them back, the accounts are the initial ones.

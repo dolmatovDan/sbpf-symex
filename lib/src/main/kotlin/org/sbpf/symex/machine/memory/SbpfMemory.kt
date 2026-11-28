@@ -5,6 +5,7 @@ import io.ksmt.sort.KBv8Sort
 import io.ksmt.utils.asExpr
 import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.Width
+import org.sbpf.symex.machine.SbpfContext
 import org.sbpf.symex.machine.SbpfSizeSort
 import org.sbpf.symex.machine.SbpfState
 import org.sbpf.symex.machine.SbpfType
@@ -85,7 +86,7 @@ fun SbpfState.initializeMemory(module: IrModule, input: InputSpec, heapSize: ULo
         (account.isSigner as? Field.Concrete)?.let {
             pathConstraints += mkEq(isSigner, mkBv(if (it.value) 1 else 0, bv8Sort))
         }
-        (account.key as? Field.Concrete)?.let { pathConstraints += mkEq(key, keyValue(it.value)) }
+        (account.key as? Field.Concrete)?.let { pathConstraints += mkEq(key, pubkeyValue(it.value)) }
         (account.lamports as? Field.Concrete)?.let {
             pathConstraints += mkEq(lamports, mkBv(it.value.toLong(), bv64Sort))
         }
@@ -131,9 +132,10 @@ fun SbpfState.inputValue(offset: Int, size: Int): UExpr<UBvSort> = concatBytes(L
 // data, account data): input0 is never written.
 fun SbpfState.initialInputByte(offset: Int): ByteExpr = memory.read(inputLValue(offset))
 
-// A key as the bitvector the key field holds: the byte at the lowest address is the least significant.
-private fun SbpfState.keyValue(bytes: ByteArray): UExpr<UBvSort> =
-    ctx.mkBv(BigInteger(1, bytes.reversedArray()), ctx.mkBvSort(AccountField.Key.bits.toUInt()))
+// A public key (a key or an owner) as the 256-bit value the key field holds: the byte at the lowest address is the
+// least significant.
+fun SbpfContext.pubkeyValue(bytes: ByteArray): UExpr<UBvSort> =
+    mkBv(BigInteger(1, bytes.reversedArray()), mkBvSort(AccountField.Key.bits.toUInt()))
 
 // Writes the field symbol into the input region at offset, byte by byte (little-endian), and returns it.
 private fun SbpfState.writeField(entry: Int, field: AccountField, offset: Int): UExpr<UBvSort> {
