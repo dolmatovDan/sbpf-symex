@@ -170,6 +170,7 @@ class SbpfInterpreter(
             ctx.mkEq(r0, ctx.mkBv(0L, ctx.bv64Sort)),
             blockOnFalseState = { result = SbpfResult.ErrorCode },
         ) ?: return
+        if (!scope.runtimeChecks(ctx)) return
         scope.doWithState { result = SbpfResult.Exited }
     }
 

@@ -124,6 +124,9 @@ fun SbpfState.accountField(entry: Int, field: AccountField): UExpr<UBvSort> {
 // The byte at offset in the input region as it is now (in mem).
 fun SbpfState.inputByte(offset: Int): ByteExpr = memory.read(memLValue(ctx.mkBv(key(MM_INPUT_START) + offset)))
 
+// `size` bytes at offset in the input region as they are now, as one little-endian value.
+fun SbpfState.inputValue(offset: Int, size: Int): UExpr<UBvSort> = concatBytes(List(size) { inputByte(offset + it) })
+
 // The byte at offset in the input region before the run, for the byte strings that come from input0 (instruction
 // data, account data): input0 is never written.
 fun SbpfState.initialInputByte(offset: Int): ByteExpr = memory.read(inputLValue(offset))
