@@ -1,12 +1,19 @@
 package org.sbpf.symex.result
 
+import io.ksmt.utils.asExpr
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import org.sbpf.symex.machine.SbpfResult
 import org.sbpf.symex.machine.SbpfState
+import org.sbpf.symex.machine.byteValue
+import org.sbpf.symex.machine.memory.AccountField
 import org.sbpf.symex.machine.memory.InputEntry
 import org.sbpf.symex.machine.memory.InputLayout
+import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.memory.MM_INPUT_START
+import org.sbpf.symex.machine.memory.accountField
+import org.sbpf.symex.machine.memory.initialInputByte
+import org.sbpf.symex.machine.memory.inputByte
 import org.sbpf.symex.machine.memory.memoryModel
 import org.sbpf.symex.machine.registers
 import org.sbpf.symex.machine.traceValues
@@ -30,6 +37,18 @@ class PathResult(
     val registers: List<ULong>,
     // r0–r10 and pc before each instruction; empty if the trace was not recorded.
     val trace: List<List<ULong>>,
+    // The accounts after the run, like accounts in the runner's response: no duplicates, in the order of their first
+    // entry; on Failure the accounts as they were, since the runtime rolls the changes back.
+    val accounts: List<AccountResult> = emptyList(),
+)
+
+// An account in runner terms: key and owner as 32 bytes, lamports, data, executable.
+class AccountResult(
+    val key: ByteArray,
+    val owner: ByteArray,
+    val lamports: ULong,
+    val data: ByteArray,
+    val executable: Boolean,
 )
 
 // Errors are named the way the runtime reports them: a VM error is ProgramFailedToComplete, except an access to an
@@ -53,8 +72,42 @@ fun SbpfState.toPathResult(): PathResult {
         is SbpfResult.InstructionError -> Triple(PathStatus.Failure, result.name, result.name)
         is SbpfResult.Unsupported -> throw NotImplementedError(result.reason)
     }
-    return PathResult(status, error, detail, registers, traceValues())
+    return PathResult(status, error, detail, registers, traceValues(), accounts(after = status == PathStatus.Success))
 }
+
+// The full input entries, read back from the input region in mem after a successful run (the program wrote there
+// directly) or taken from the input symbols before it. Values come from the path's model. The data length is the
+// one serialized: a run that changes it does not end in success (RuntimeChecks).
+private fun SbpfState.accounts(after: Boolean): List<AccountResult> {
+    val input = memoryModel.layout.input
+    return input.layout.entries.mapIndexedNotNull { index, laid ->
+        if (laid !is InputLayout.AccountEntry) return@mapIndexedNotNull null
+        val spec = (input.entries[index] as InputEntry.Account).spec
+        fun bytes(offset: Int, length: Int) = ByteArray(length) { byteValue(inputByte(offset + it)) }
+        if (after) {
+            AccountResult(
+                key = bytes(laid.key, InputSpec.PUBKEY_SIZE),
+                owner = bytes(laid.owner, InputSpec.PUBKEY_SIZE),
+                lamports = littleEndian(bytes(laid.lamports, 8)),
+                data = bytes(laid.data, laid.dataLength),
+                executable = spec.executable,
+            )
+        } else {
+            val key = accountField(index, AccountField.Key)
+            val keyByte = { k: Int -> ctx.mkBvExtractExpr(8 * k + 7, 8 * k, key).asExpr(ctx.bv8Sort) }
+            AccountResult(
+                key = ByteArray(InputSpec.PUBKEY_SIZE) { byteValue(keyByte(it)) },
+                owner = spec.owner,
+                lamports = valueOf(accountField(index, AccountField.Lamports)),
+                data = ByteArray(laid.dataLength) { byteValue(initialInputByte(laid.data + it)) },
+                executable = spec.executable,
+            )
+        }
+    }
+}
+
+private fun littleEndian(bytes: ByteArray): ULong =
+    bytes.foldIndexed(0uL) { i, acc, byte -> acc or ((byte.toULong() and 0xFFuL) shl (8 * i)) }
 
 private const val PROGRAM_FAILED = "ProgramFailedToComplete"
 

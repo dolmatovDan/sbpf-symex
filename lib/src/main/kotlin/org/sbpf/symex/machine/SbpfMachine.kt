@@ -1,6 +1,8 @@
 package org.sbpf.symex.machine
 
 import io.ksmt.expr.KBitVec64Value
+import io.ksmt.expr.KBitVec8Value
+import io.ksmt.sort.KBv8Sort
 import org.sbpf.symex.ir.IrFunction
 import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.Step
@@ -97,6 +99,12 @@ fun SbpfState.registers(): List<ULong> =
 // Trace in runner format: r0–r10 and pc per entry.
 fun SbpfState.traceValues(): List<List<ULong>> =
     trace.map { entry -> entry.registers.map { valueOf(it) } + entry.pc.toULong() }
+
+// A byte in the path's model.
+fun SbpfState.byteValue(expr: UExpr<KBv8Sort>): Byte {
+    val model = requireNotNull(models.firstOrNull()) { "path has no model" }
+    return (model.eval(expr) as KBitVec8Value).byteValue
+}
 
 // A 64-bit value in the path's model.
 fun <S : UBvSort> SbpfState.valueOf(expr: UExpr<S>): ULong {

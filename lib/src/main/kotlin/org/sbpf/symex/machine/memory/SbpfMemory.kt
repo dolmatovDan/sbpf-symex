@@ -121,6 +121,13 @@ fun SbpfState.accountField(entry: Int, field: AccountField): UExpr<UBvSort> {
     return memory.read(UFieldLValue(ctx.mkBvSort(field.bits.toUInt()), ref, field))
 }
 
+// The byte at offset in the input region as it is now (in mem).
+fun SbpfState.inputByte(offset: Int): ByteExpr = memory.read(memLValue(ctx.mkBv(key(MM_INPUT_START) + offset)))
+
+// The byte at offset in the input region before the run, for the byte strings that come from input0 (instruction
+// data, account data): input0 is never written.
+fun SbpfState.initialInputByte(offset: Int): ByteExpr = memory.read(inputLValue(offset))
+
 // A key as the bitvector the key field holds: the byte at the lowest address is the least significant.
 private fun SbpfState.keyValue(bytes: ByteArray): UExpr<UBvSort> =
     ctx.mkBv(BigInteger(1, bytes.reversedArray()), ctx.mkBvSort(AccountField.Key.bits.toUInt()))
