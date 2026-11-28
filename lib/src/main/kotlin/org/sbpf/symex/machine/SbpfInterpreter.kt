@@ -16,6 +16,7 @@ import org.sbpf.symex.machine.memory.loadSymbolic
 import org.sbpf.symex.machine.memory.memoryModel
 import org.sbpf.symex.machine.memory.storeConst
 import org.sbpf.symex.machine.memory.storeSymbolic
+import org.sbpf.symex.machine.stats.SbpfStats
 import org.usvm.StepResult
 import org.usvm.StepScope
 import org.usvm.UBvSort
@@ -35,6 +36,8 @@ class SbpfInterpreter(
     private val ctx: SbpfContext,
     private val graph: SbpfApplicationGraph,
     private val forkBlackList: UForkBlackList<SbpfState, Step> = UForkBlackList.createDefault(),
+    // Receives the memory accesses of the run.
+    private val stats: SbpfStats = SbpfStats.OFF,
 ) : UInterpreter<SbpfState>() {
     fun getInitialState(
         module: IrModule,
@@ -127,18 +130,20 @@ class SbpfInterpreter(
         onSymbolic: SbpfState.() -> Unit,
     ) {
         val constAddr = addr.constValue()
-        if (constAddr != null) {
-            scope.doWithState { if (!onConst(constAddr)) result = SbpfResult.AccessViolation }
-            return
+        stats.memoryAccess(store, symbolic = constAddr == null) {
+            if (constAddr != null) {
+                scope.doWithState { if (!onConst(constAddr)) result = SbpfResult.AccessViolation }
+            } else {
+                val inBounds = scope.calcOnState {
+                    memoryModel.layout.accessCondition(ctx, addr, width.bits / 8, store)
+                }
+                scope.fork(
+                    inBounds,
+                    blockOnTrueState = { onSymbolic() },
+                    blockOnFalseState = { result = SbpfResult.AccessViolation },
+                )
+            }
         }
-        val inBounds = scope.calcOnState {
-            memoryModel.layout.accessCondition(ctx, addr, width.bits / 8, store)
-        }
-        scope.fork(
-            inBounds,
-            blockOnTrueState = { onSymbolic() },
-            blockOnFalseState = { result = SbpfResult.AccessViolation },
-        )
     }
 
     private fun SbpfState.address(expr: Expr, pc: Int): UExpr<UBvSort> {

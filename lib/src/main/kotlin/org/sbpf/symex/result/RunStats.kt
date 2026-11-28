@@ -10,6 +10,7 @@ class RunStats(
     val machine: MachineStats,
     val queries: QueryStats,
     val smt: SmtStats,
+    val memory: MemoryStats,
 )
 
 @Serializable
@@ -51,4 +52,17 @@ class SmtStats(
     // KSolverStatus names; failed for an exception.
     val results: Map<String, Int>,
     val nanos: Long,
+)
+
+// Loads and stores (attempts: an access whose path ends with an AccessViolation counts too; those paths are in
+// MachineStats.paths).
+@Serializable
+class MemoryStats(
+    val constLoads: Int,
+    val symbolicLoads: Int,
+    val constStores: Int,
+    val symbolicStores: Int,
+    val nanos: Long,
+    // Solver queries nested in the accesses: the bounds fork of a symbolic address. nanos includes them.
+    val solverNanos: Long,
 )

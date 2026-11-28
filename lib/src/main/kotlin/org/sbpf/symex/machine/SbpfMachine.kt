@@ -42,7 +42,7 @@ class SbpfMachine(
     private val graph = SbpfApplicationGraph(module)
     private val ctx = SbpfContext(SbpfComponents(options, stats))
     private val solver = ctx.solver<SbpfType>()
-    private val interpreter = SbpfInterpreter(ctx, graph)
+    private val interpreter = SbpfInterpreter(ctx, graph, stats = stats)
 
     // Raw finished states, like TvmMachine.analyze.
     fun analyze(): List<SbpfState> {

@@ -2,6 +2,7 @@ package org.sbpf.symex.machine.stats
 
 import org.sbpf.symex.result.ForkStats
 import org.sbpf.symex.result.MachineStats
+import org.sbpf.symex.result.MemoryStats
 import org.sbpf.symex.result.QueryStats
 import org.sbpf.symex.result.RunStats
 import org.sbpf.symex.result.SmtStats
@@ -33,6 +34,14 @@ class SbpfStats(val mode: StatsMode) {
     private var smtChecks = 0
     private val smtResults = sortedMapOf<String, Int>()
     private var smtNanos = 0L
+
+    // Memory accesses (SbpfInterpreter.memoryAccess), the time of the queries nested in them.
+    private var constLoads = 0
+    private var symbolicLoads = 0
+    private var constStores = 0
+    private var symbolicStores = 0
+    private var memoryNanos = 0L
+    private var memorySolverNanos = 0L
 
     // Counter values when the current step was peeked, to attribute queries and checks to its fork.
     private var queriesAtPeek = 0
@@ -72,6 +81,10 @@ class SbpfStats(val mode: StatsMode) {
         }
     }
 
+    // The query time so far, to subtract the queries nested in a measured block.
+    @PublishedApi
+    internal val queryNanosSoFar: Long get() = queryNanos
+
     @PublishedApi
     internal fun addQuery(trivial: Boolean, result: USolverResult<*>?, nanos: Long) {
         queries++
@@ -84,6 +97,31 @@ class SbpfStats(val mode: StatsMode) {
         }
         queryResults.merge(name, 1, Int::plus)
         queryNanos += nanos
+    }
+
+    // A load or store. A symbolic address forks on its bounds, so the access time includes a query; it is also
+    // recorded separately. Every attempt counts, including one whose path ends with an AccessViolation.
+    inline fun <T> memoryAccess(store: Boolean, symbolic: Boolean, block: () -> T): T {
+        if (!enabled) return block()
+        val start = System.nanoTime()
+        val queryNanosBefore = queryNanosSoFar
+        try {
+            return block()
+        } finally {
+            addMemoryAccess(store, symbolic, System.nanoTime() - start, queryNanosSoFar - queryNanosBefore)
+        }
+    }
+
+    @PublishedApi
+    internal fun addMemoryAccess(store: Boolean, symbolic: Boolean, nanos: Long, solverNanos: Long) {
+        when {
+            store && symbolic -> symbolicStores++
+            store -> constStores++
+            symbolic -> symbolicLoads++
+            else -> constLoads++
+        }
+        memoryNanos += nanos
+        memorySolverNanos += solverNanos
     }
 
     fun onSmtCheck(event: USolverQueryEvent) {
@@ -119,6 +157,9 @@ class SbpfStats(val mode: StatsMode) {
             machine = MachineStats(runNanos, steps, paths.toMap(), ForkStats(forks, forkedStates, forksWithSmt)),
             queries = QueryStats(queries, trivialQueries, queryResults.toMap(), queryNanos),
             smt = SmtStats(smtChecks, smtResults.toMap(), smtNanos),
+            memory = MemoryStats(
+                constLoads, symbolicLoads, constStores, symbolicStores, memoryNanos, memorySolverNanos,
+            ),
         )
     }
 
