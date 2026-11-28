@@ -19,7 +19,8 @@ sealed interface BytesMode {
     }
 }
 
-// A scalar field of an account header: a known value or an input symbol.
+// A scalar field of an account header: a known value or an unknown one. Either way the machine reads it as an input
+// symbol; a known value only constrains the symbol.
 sealed interface Field<out T> {
     class Concrete<out T>(val value: T) : Field<T>
 
@@ -61,6 +62,10 @@ class InputSpec(
     init {
         require(programId.size == PUBKEY_SIZE) { "program id of ${programId.size} bytes" }
         require(entries.size <= MAX_ACCOUNTS_PER_INSTRUCTION) { "${entries.size} accounts" }
+        val concreteKeys = entries.mapNotNull { ((it as? InputEntry.Account)?.spec?.key as? Field.Concrete)?.value }
+        require(concreteKeys.map { it.toList() }.toSet().size == concreteKeys.size) {
+            "two full entries with the same key: the second must be a duplicate"
+        }
         entries.forEachIndexed { index, entry ->
             if (entry is InputEntry.Duplicate) {
                 require(entry.of in 0 until index && entries[entry.of] is InputEntry.Account) {
@@ -153,8 +158,8 @@ class InputLayout(private val spec: InputSpec) {
         get() = listOf(ixOffset until ixOffset + spec.ix.length) +
             entries.filterIsInstance<AccountEntry>().map { it.data until it.spare }
 
-    // Bytes with known values: the whole region except the input ranges and the symbolic fields, which are left as
-    // zeros here and must be skipped by the caller (see isKnown).
+    // Bytes with known values: the whole region except the input ranges and the account fields read as symbols
+    // (is_signer, key, lamports), which are left as zeros here and must be skipped by the caller (see isKnown).
     fun layoutBytes(): ByteArray = ByteArray(size).also { bytes ->
         putU64(bytes, 0, entries.size.toULong())
         entries.forEachIndexed { index, laid ->
@@ -162,12 +167,9 @@ class InputLayout(private val spec: InputSpec) {
                 is AccountEntry -> {
                     val account = (spec.entries[index] as InputEntry.Account).spec
                     bytes[laid.flags] = NON_DUP_MARKER
-                    (account.isSigner as? Field.Concrete)?.let { bytes[laid.flags + 1] = it.value.toByte() }
                     bytes[laid.flags + 2] = account.isWritable.toByte()
                     bytes[laid.flags + 3] = account.executable.toByte()
-                    (account.key as? Field.Concrete)?.value?.copyInto(bytes, laid.key)
                     account.owner.copyInto(bytes, laid.owner)
-                    (account.lamports as? Field.Concrete)?.let { putU64(bytes, laid.lamports, it.value) }
                     putU64(bytes, laid.dataLen, laid.dataLength.toULong())
                     putU64(bytes, laid.rentEpoch, ULong.MAX_VALUE)
                 }
@@ -179,19 +181,14 @@ class InputLayout(private val spec: InputSpec) {
         spec.programId.copyInto(bytes, programIdOffset)
     }
 
-    // Whether the byte at offset is a layout constant: not instruction data, not account data, not a symbolic field.
+    // Whether the byte at offset is a layout constant: not instruction data, not account data, not a field read as
+    // a symbol.
     fun isKnown(offset: Int): Boolean {
         if (inputRanges.any { offset in it }) return false
-        val entryIndex = entries.indexOfFirst { offset >= it.start && offset < it.end }
-        if (entryIndex < 0) return true
-        val laid = entries[entryIndex] as? AccountEntry ?: return true
-        val account = (spec.entries[entryIndex] as InputEntry.Account).spec
-        return when {
-            offset == laid.flags + 1 -> account.isSigner is Field.Concrete
-            offset >= laid.key && offset < laid.owner -> account.key is Field.Concrete
-            offset >= laid.lamports && offset < laid.dataLen -> account.lamports is Field.Concrete
-            else -> true
-        }
+        val laid = entries.firstOrNull { offset >= it.start && offset < it.end } as? AccountEntry ?: return true
+        val symbol = offset == laid.flags + 1 || offset in laid.key until laid.owner ||
+            offset in laid.lamports until laid.dataLen
+        return !symbol
     }
 
     // What the byte at offset is. Fields of an account carry its entry index; the rest belongs to no entry.

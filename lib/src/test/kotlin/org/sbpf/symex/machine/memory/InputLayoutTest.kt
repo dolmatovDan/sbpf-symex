@@ -15,10 +15,13 @@ class InputLayoutTest {
     private fun spec(ix: ByteArray, entries: List<InputEntry> = emptyList()) =
         InputSpec(PROGRAM_ID, BytesMode.Concrete(ix), entries)
 
+    // Full entries are distinct accounts: every one gets its own key.
+    private var keys = 0
+
     private fun account(data: Int = 0, writable: Boolean = false, owner: ByteArray = ByteArray(32)) =
         InputEntry.Account(
             AccountSpec(
-                key = Field.Concrete(ByteArray(32) { 7 }),
+                key = Field.Concrete(ByteArray(32) { keys.toByte() }.also { keys++ }),
                 owner = owner,
                 lamports = Field.Concrete(1_000_000uL),
                 data = BytesMode.Concrete(ByteArray(data) { (it + 1).toByte() }),
@@ -152,6 +155,13 @@ class InputLayoutTest {
         assertTrue(can(writable = true, owner = PROGRAM_ID))
         assertFalse(can(writable = false, owner = PROGRAM_ID))
         assertFalse(can(writable = true, owner = ByteArray(32)))
+    }
+
+    @Test
+    fun sameKeyTwiceIsADuplicate() {
+        val key = Field.Concrete(ByteArray(32) { 7 })
+        val same = InputEntry.Account(AccountSpec(key, ByteArray(32), Field.Symbolic, BytesMode.Symbolic(0)))
+        assertFailsWith<IllegalArgumentException> { spec(ByteArray(0), listOf(same, same)) }
     }
 
     @Test
