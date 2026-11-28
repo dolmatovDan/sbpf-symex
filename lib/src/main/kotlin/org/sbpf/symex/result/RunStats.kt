@@ -77,7 +77,8 @@ class MemoryStats(
 // update log it carries there.
 @Serializable
 class FormulaStats(
-    // Time of the walks themselves. Query times do not include it; memory times do (MemoryStats.walkNanos).
+    // Time of the walks themselves. Query times do not include it; the part spent inside memory accesses is in their
+    // time (MemoryStats.walkNanos).
     val walkNanos: Long,
     // Distinct terms walked in the run.
     val uniqueTerms: Long,
