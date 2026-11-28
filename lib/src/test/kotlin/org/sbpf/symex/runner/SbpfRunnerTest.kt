@@ -2,7 +2,7 @@ package org.sbpf.symex.runner
 
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import org.sbpf.symex.machine.memory.IxMode
+import org.sbpf.symex.machine.memory.BytesMode
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
@@ -47,7 +47,7 @@ class SbpfRunnerTest {
     fun inputOfExample() {
         val memory = runner.inputOf(runner.examples.resolve("asm/memory.json"))
         val ix = memory.ix
-        assertIs<IxMode.Concrete>(ix)
+        assertIs<BytesMode.Concrete>(ix)
         val expected = byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88.toByte(), 0x99.toByte())
         assertContentEquals(expected, ix.bytes)
         assertEquals(0x02, memory.programId[0].toInt())

@@ -1,46 +1,27 @@
 package org.sbpf.symex.machine.memory
 
-import org.sbpf.symex.ir.BinOp
-import org.sbpf.symex.ir.Exit
-import org.sbpf.symex.ir.IrModule
-import org.sbpf.symex.ir.Stmt
+import kotlin.test.Test
+import kotlin.test.assertEquals
 import org.sbpf.symex.ir.Width
+import org.sbpf.symex.machine.PROGRAM_ID
 import org.sbpf.symex.machine.SbpfMachine
 import org.sbpf.symex.machine.assign
-import org.sbpf.symex.machine.bin
-import org.sbpf.symex.machine.block
-import org.sbpf.symex.machine.function
+import org.sbpf.symex.machine.at
 import org.sbpf.symex.machine.imm
+import org.sbpf.symex.machine.input
 import org.sbpf.symex.machine.load
-import org.sbpf.symex.machine.module
+import org.sbpf.symex.machine.pathOf
+import org.sbpf.symex.machine.pcs
+import org.sbpf.symex.machine.program
 import org.sbpf.symex.machine.reg
 import org.sbpf.symex.machine.store
 import org.sbpf.symex.result.PathResult
 import org.sbpf.symex.result.PathStatus
 import org.usvm.UBvSort
 import org.usvm.UExpr
-import kotlin.test.Test
-import kotlin.test.assertEquals
 
 // Loads and stores by constant addresses on hand-built IR; against the runner they are checked by DiffTest (memory.s).
 class SbpfMemoryTest {
-    private val programId = ByteArray(32) { (it + 1).toByte() }
-
-    private fun input(vararg ix: Int) = InputSpec(programId, IxMode.Concrete(ix.map { it.toByte() }.toByteArray()))
-
-    private fun program(vararg statements: Stmt, sbpfVersion: Int = 3, rodata: ByteArray = ByteArray(0)) = module(
-        function("entrypoint", block(0, *statements, exit = Exit.Return(statements.size))),
-        sbpfVersion = sbpfVersion,
-        rodata = rodata,
-    )
-
-    private fun pathOf(module: IrModule, input: InputSpec = InputSpec.EMPTY): PathResult =
-        SbpfMachine(module, recordTrace = true, input = input).use { it.results() }.single()
-
-    private fun at(base: Int, offset: Long) = bin(BinOp.Add, reg(base), imm(offset.toULong()))
-
-    private fun PathResult.pcs() = trace.map { it.last() }
-
     private fun assertViolation(path: PathResult, pc: ULong) {
         assertEquals(PathStatus.Failure, path.status)
         assertEquals("AccessViolation", path.error)
@@ -95,7 +76,7 @@ class SbpfMemoryTest {
             load(2, 3, Width.W64, at(10, -8)),
             load(3, 4, Width.W32, at(10, -6)),
         )
-        SbpfMachine(ir, input = InputSpec(programId, IxMode.Symbolic(8))).use { machine ->
+        SbpfMachine(ir, input = InputSpec(PROGRAM_ID, BytesMode.Symbolic(8))).use { machine ->
             val state = machine.analyze().single()
             val ctx = state.ctx
             val r1: UExpr<UBvSort> = state.memory.stack.readRegister(1, ctx.bv64Sort)
@@ -200,8 +181,8 @@ class SbpfMemoryTest {
         val input = input(1, 2, 3)
         val path = pathOf(
             program(
-                load(0, 3, Width.W8, at(1, input.size.toLong() - 1)),
-                load(1, 4, Width.W8, at(1, input.size.toLong())),
+                load(0, 3, Width.W8, at(1, input.layout.size.toLong() - 1)),
+                load(1, 4, Width.W8, at(1, input.layout.size.toLong())),
                 assign(2, 5, imm(1uL)),
             ),
             input,

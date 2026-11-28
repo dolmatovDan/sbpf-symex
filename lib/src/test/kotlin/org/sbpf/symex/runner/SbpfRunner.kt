@@ -9,9 +9,10 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.sbpf.symex.ir.IrJson
 import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.parseIr
+import org.sbpf.symex.machine.memory.BytesMode
 import org.sbpf.symex.machine.memory.InputSpec
-import org.sbpf.symex.machine.memory.IxMode
 import org.sbpf.symex.machine.memory.decodeBase58
+import org.sbpf.symex.machine.memory.decodeHex
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.ExperimentalPathApi
@@ -54,12 +55,8 @@ class SbpfRunner(sbpfIr: Path) {
             "$example: accounts are not supported by the machine yet"
         }
         val programId = decodeBase58(json.getValue("program_id").jsonPrimitive.content)
-        val hex = json.getValue("instruction_data").jsonPrimitive.content
-        require(hex.length % 2 == 0 && hex.all { it in "0123456789abcdefABCDEF" }) {
-            "$example: instruction_data is not hex: $hex"
-        }
-        val ix = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        return InputSpec(programId, IxMode.Concrete(ix))
+        val ix = decodeHex(json.getValue("instruction_data").jsonPrimitive.content)
+        return InputSpec(programId, BytesMode.Concrete(ix))
     }
 
     // The program for a given version is the sibling .v<version>.so of the one in the example.

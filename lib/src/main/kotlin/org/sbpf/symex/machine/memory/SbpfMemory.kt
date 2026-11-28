@@ -45,7 +45,9 @@ val SbpfState.memoryModel: SbpfMemoryModel
 // and, for concrete instruction data, constrains its bytes to the given ones.
 // The static reference of input0 is what makes usvm read it as an input array (mapWithStaticAsSymbolic).
 fun SbpfState.initializeMemory(module: IrModule, input: InputSpec, heapSize: ULong) = with(ctx) {
-    val layout = MemoryLayout(module.sbpfVersion, module.roRegion, input.size.toULong(), heapSize)
+    require(input.entries.isEmpty()) { "accounts in the input region are not supported yet" }
+    val inputLayout = input.layout
+    val layout = MemoryLayout(module.sbpfVersion, module.roRegion, inputLayout.size.toULong(), heapSize)
     val mem = memory.allocConcrete(SbpfType)
     val input0 = memory.allocStatic(SbpfType)
     val ro = memory.allocConcrete(SbpfType)
@@ -54,7 +56,7 @@ fun SbpfState.initializeMemory(module: IrModule, input: InputSpec, heapSize: ULo
     val inputKey = key(layout.input.start)
     if (input.ix.length > 0) {
         updateByteRegion { region ->
-            copyInto(region, input0, input.ixOffset, inputKey + input.ixOffset, input.ix.length)
+            copyInto(region, input0, inputLayout.ixOffset, inputKey + inputLayout.ixOffset, input.ix.length)
         }
     }
     // One update node per byte (usvm's initializedArray), built once and shared by every path.
@@ -71,15 +73,15 @@ fun SbpfState.initializeMemory(module: IrModule, input: InputSpec, heapSize: ULo
             )
         }
     }
-    val layoutBytes = input.layoutBytes()
+    val layoutBytes = inputLayout.layoutBytes()
     for (offset in layoutBytes.indices) {
-        if (input.isIx(offset) || layoutBytes[offset] == 0.toByte()) continue
+        if (layoutBytes[offset] == 0.toByte() || !inputLayout.isKnown(offset)) continue
         memory.write(memLValue(mkBv(inputKey + offset)), mkBv(layoutBytes[offset]), trueExpr)
     }
     val ix = input.ix
-    if (ix is IxMode.Concrete) {
+    if (ix is BytesMode.Concrete) {
         ix.bytes.forEachIndexed { i, byte ->
-            pathConstraints += mkEq(memory.read(inputLValue(input.ixOffset + i)), mkBv(byte))
+            pathConstraints += mkEq(memory.read(inputLValue(inputLayout.ixOffset + i)), mkBv(byte))
         }
     }
 }

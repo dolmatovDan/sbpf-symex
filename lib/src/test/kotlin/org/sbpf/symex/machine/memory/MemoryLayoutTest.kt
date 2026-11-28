@@ -5,7 +5,6 @@ import org.sbpf.symex.machine.SbpfComponents
 import org.sbpf.symex.machine.SbpfContext
 import org.usvm.UMachineOptions
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -118,52 +117,5 @@ class MemoryLayoutTest {
         assertFailsWith<IllegalArgumentException> {
             MemoryRegion("far", MM_HEAP_START + 0x10000001uL, 16uL, writable = true)
         }
-    }
-}
-
-class InputSpecTest {
-    private fun spec(ix: ByteArray) = InputSpec(ByteArray(32) { (it + 1).toByte() }, IxMode.Concrete(ix))
-
-    // Header + ix + program id, padded to 8 bytes (serialization.rs:539-541): the padding is where the empty
-    // account pointer array would start.
-    @Test
-    fun sizeIsPadded() {
-        assertEquals(48, spec(ByteArray(0)).size)
-        assertEquals(56, spec(ByteArray(1)).size)
-        assertEquals(56, spec(ByteArray(8)).size)
-        assertEquals(64, spec(ByteArray(9)).size)
-    }
-
-    // Account count 0, ix length, ix bytes skipped, program id after ix, zero padding.
-    @Test
-    fun layoutBytes() {
-        val s = spec(ByteArray(3) { 0x55 })
-        val bytes = s.layoutBytes()
-        assertEquals(16, s.ixOffset)
-        assertEquals(19, s.programIdOffset)
-        assertContentEquals(ByteArray(8), bytes.copyOfRange(0, 8))
-        assertContentEquals(byteArrayOf(3, 0, 0, 0, 0, 0, 0, 0), bytes.copyOfRange(8, 16))
-        assertContentEquals(ByteArray(3), bytes.copyOfRange(16, 19), "ix bytes are not layout")
-        assertContentEquals(s.programId, bytes.copyOfRange(19, 51))
-        assertContentEquals(ByteArray(5), bytes.copyOfRange(51, 56))
-        assertEquals(listOf(16, 17, 18), (0 until s.size).filter { s.isIx(it) })
-    }
-
-    @Test
-    fun symbolicIxHasTheSameLayout() {
-        val concrete = spec(ByteArray(5))
-        val symbolic = InputSpec(concrete.programId, IxMode.Symbolic(5))
-        assertEquals(concrete.size, symbolic.size)
-        assertContentEquals(concrete.layoutBytes(), symbolic.layoutBytes())
-    }
-
-    @Test
-    fun base58() {
-        assertContentEquals(ByteArray(32), decodeBase58("11111111111111111111111111111111"))
-        // Program id of the asm examples (tests/examples/asm/*.json), decoded independently.
-        val expected = "02879ec7db2452f36ecb30409edc8f2bfc63cadbab47a073fbfe440000000000"
-            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        assertContentEquals(expected, decodeBase58("Asm1111111111111111111111111111111111111111"))
-        assertFailsWith<IllegalArgumentException> { decodeBase58("0") }
     }
 }

@@ -1,35 +1,25 @@
 package org.sbpf.symex.machine
 
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import org.sbpf.symex.ir.BinOp
 import org.sbpf.symex.ir.CmpOp
 import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Expr
 import org.sbpf.symex.ir.Fault
-import org.sbpf.symex.ir.IrModule
-import org.sbpf.symex.ir.Stmt
 import org.sbpf.symex.ir.Width
-import org.sbpf.symex.result.PathResult
 import org.sbpf.symex.result.PathStatus
-import kotlin.test.Test
-import kotlin.test.assertContains
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 
 // Machine mechanics on hand-built IR. Instruction semantics are checked by DiffTest against the runner.
 class SbpfMachineTest {
     // Inputs are known, so every condition is a constant and there is exactly one path; the trace is always recorded.
-    private fun pathOf(module: IrModule) = SbpfMachine(module, recordTrace = true).use { it.results() }.single()
-
     private fun divisorCheck(divisor: ULong) = program(
         assign(0, 1, imm(divisor)),
         check(1, Expr.Cmp(CmpOp.Ne, reg(1), imm(0uL))),
         assign(1, 2, imm(1uL)),
     )
-
-    private fun program(vararg statements: Stmt) =
-        module(function("entrypoint", block(0, *statements, exit = Exit.Return(statements.size))))
-
-    private fun PathResult.pcs() = trace.map { it.last() }
 
     // Entry registers match the VM's: the runner writes the same values into the first trace entry.
     @Test
