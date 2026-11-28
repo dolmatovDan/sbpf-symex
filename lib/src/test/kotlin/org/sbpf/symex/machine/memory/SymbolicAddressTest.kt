@@ -2,9 +2,6 @@ package org.sbpf.symex.machine.memory
 
 import io.ksmt.expr.KBitVec32Value
 import io.ksmt.expr.KBitVec64Value
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import org.sbpf.symex.ir.BinOp
 import org.sbpf.symex.ir.Expr
 import org.sbpf.symex.ir.ExtOp
@@ -29,6 +26,9 @@ import org.usvm.UExpr
 import org.usvm.UMachineOptions
 import org.usvm.solver.USatResult
 import org.usvm.solver.UUnsatResult
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 // Loads and stores whose address depends on the (symbolic) instruction data: one fork on the bounds condition,
 // the access itself goes through the byte array with a symbolic key.
@@ -70,7 +70,7 @@ class SymbolicAddressTest {
             val states = machine.analyze()
             assertEquals(2, states.size)
             val ok = states.single { it.result == SbpfResult.Exited }
-            val violation = states.single { it.result == SbpfResult.AccessViolation }
+            val violation = states.single { it.result is SbpfResult.AccessViolation }
             val size = input.layout.size.toULong()
             assertTrue(ok.value(3) < size, "offset ${ok.value(3)} is inside the input")
             assertTrue(violation.value(3) >= size, "offset ${violation.value(3)} is past the input")
@@ -171,7 +171,7 @@ class SymbolicAddressTest {
         SbpfMachine(ir, input = input).use { machine ->
             val states = machine.analyze()
             val ok = states.single { it.result == SbpfResult.Exited }
-            val violation = states.single { it.result == SbpfResult.AccessViolation }
+            val violation = states.single { it.result is SbpfResult.AccessViolation }
             val ctx = ok.ctx
             val solver = ctx.solver<SbpfType>()
             fun feasible(state: SbpfState, offset: Int): Boolean = state.clone().let { copy ->
@@ -230,7 +230,7 @@ class SymbolicAddressTest {
             val states = machine.analyze()
             assertEquals(2, states.size)
             val ok = states.single { it.result == SbpfResult.Exited }
-            val violation = states.single { it.result == SbpfResult.AccessViolation }
+            val violation = states.single { it.result is SbpfResult.AccessViolation }
             assertEquals(1uL, ok.value(4))
             assertEquals(0uL, violation.value(4))
         }

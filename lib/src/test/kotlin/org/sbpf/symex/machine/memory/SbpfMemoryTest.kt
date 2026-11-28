@@ -1,7 +1,5 @@
 package org.sbpf.symex.machine.memory
 
-import kotlin.test.Test
-import kotlin.test.assertEquals
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.PROGRAM_ID
 import org.sbpf.symex.machine.SbpfMachine
@@ -19,12 +17,16 @@ import org.sbpf.symex.result.PathResult
 import org.sbpf.symex.result.PathStatus
 import org.usvm.UBvSort
 import org.usvm.UExpr
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 // Loads and stores by constant addresses on hand-built IR; against the runner they are checked by DiffTest (memory.s).
 class SbpfMemoryTest {
     private fun assertViolation(path: PathResult, pc: ULong) {
         assertEquals(PathStatus.Failure, path.status)
-        assertEquals("AccessViolation", path.error)
+        assertEquals("ProgramFailedToComplete", path.error, "an access outside the accounts' data")
+        assertTrue(path.detail.orEmpty().startsWith("AccessViolation"), path.detail)
         assertEquals(pc, path.pcs().last(), "the failing instruction is the last in the trace")
     }
 

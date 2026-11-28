@@ -150,6 +150,35 @@ class MemoryLayout(
         }.takeIf { it >= 0 }
     }
 
+    // Data of the accounts the program may change, as [start, end), with the end of their address space (data, then
+    // the realloc spare).
+    private val changeableData: List<Triple<ULong, ULong, ULong>> = input.layout.entries.mapIndexedNotNull { i, laid ->
+        val account = (input.entries[i] as? InputEntry.Account)?.spec ?: return@mapIndexedNotNull null
+        if (laid !is InputLayout.AccountEntry || !input.canChangeData(account)) return@mapIndexedNotNull null
+        val start = MM_INPUT_START + laid.data.toULong()
+        val end = MM_INPUT_START + laid.spare.toULong()
+        Triple(start, end, end + InputLayout.MAX_PERMITTED_DATA_INCREASE.toULong())
+    }
+
+    // A store of n bytes at addr the runtime would let grow the data of an account (the access violation handler,
+    // transaction.rs:518-622): inside the address space of an account whose data the program may change, but not
+    // entirely inside its current data. The machine does not model the growth.
+    fun isGrowth(addr: ULong, n: Int): Boolean = changeableData.any { (start, end, spaceEnd) ->
+        addr >= start && addr <= spaceEnd - n.toULong() && addr > end - n.toULong()
+    }
+
+    // The same as a formula over a symbolic address.
+    fun growthCondition(ctx: SbpfContext, addr: UExpr<UBvSort>, n: Int): UBoolExpr = with(ctx) {
+        val cases = changeableData.map { (start, end, spaceEnd) ->
+            mkAnd(
+                mkBvUnsignedGreaterOrEqualExpr(addr, mkBv(start.toLong(), 64u)),
+                mkBvUnsignedLessOrEqualExpr(addr, mkBv((spaceEnd - n.toULong()).toLong(), 64u)),
+                mkBvUnsignedGreaterExpr(addr, mkBv((end - n.toULong()).toLong(), 64u)),
+            )
+        }
+        if (cases.isEmpty()) falseExpr else mkOr(cases)
+    }
+
     // What the byte at addr is in the input region (an account field, instruction data…), or null outside it.
     fun fieldAt(addr: ULong): InputField? {
         if (addr < MM_INPUT_START || addr - MM_INPUT_START >= input.layout.size.toULong()) return null

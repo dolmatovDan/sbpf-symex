@@ -18,7 +18,7 @@ class CompareTest {
         status: PathStatus = PathStatus.Success,
         error: String? = null,
         trace: List<List<ULong>> = this.trace,
-    ) = PathResult(status, error, registers, trace)
+    ) = PathResult(status, error, detail = null, registers, trace)
 
     @Test
     fun same() = compareWithRunner(listOf(path()), outcome)

@@ -1,7 +1,6 @@
 package org.sbpf.symex.machine
 
 import io.ksmt.expr.KBitVec64Value
-import io.ksmt.sort.KBv64Sort
 import org.sbpf.symex.ir.IrFunction
 import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.Step
@@ -10,6 +9,7 @@ import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.result.PathResult
 import org.sbpf.symex.result.toPathResult
 import org.usvm.StateCollectionStrategy
+import org.usvm.UBvSort
 import org.usvm.UExpr
 import org.usvm.UMachine
 import org.usvm.UMachineOptions
@@ -98,7 +98,9 @@ fun SbpfState.registers(): List<ULong> =
 fun SbpfState.traceValues(): List<List<ULong>> =
     trace.map { entry -> entry.registers.map { valueOf(it) } + entry.pc.toULong() }
 
-private fun SbpfState.valueOf(expr: UExpr<KBv64Sort>): ULong {
+// A 64-bit value in the path's model.
+fun <S : UBvSort> SbpfState.valueOf(expr: UExpr<S>): ULong {
+    require(expr.sort.sizeBits == 64u) { "value of ${expr.sort.sizeBits} bits" }
     val model = requireNotNull(models.firstOrNull()) { "path has no model" }
     return (model.eval(expr) as KBitVec64Value).longValue.toULong()
 }
