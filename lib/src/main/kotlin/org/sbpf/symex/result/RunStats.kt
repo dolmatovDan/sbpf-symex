@@ -89,7 +89,7 @@ class FormulaStats(
     val readingLog: Histogram,
     // The log of each distinct read, once per run.
     val uniqueReadingLog: Histogram,
-    // r0–r10 of every finished path, and every value stored to memory.
+    // r0–r10 of every reachable finished path, and every value stored to memory.
     val registerDepth: Histogram,
     val storedValueDepth: Histogram,
 )

@@ -18,6 +18,8 @@ import java.util.WeakHashMap
 // walked like arguments, and its update log is measured separately, as the length of the log it carries into the
 // solver. Values inside the log are not walked.
 //
+// Every walk visits all distinct nodes of its formulas: the size and the reads of a query need them, so a query is
+// walked whole even when it repeats the constraints of an earlier one. Only depths and unique terms carry over.
 // Depths are memoized for the whole run in a weak map: the usvm context collects unreachable terms
 // (AstManagementMode.GC), and a strong map would keep every term of the run alive. Values are numbers, so an entry
 // never keeps its own key.
@@ -90,7 +92,8 @@ internal class FormulaWalker {
     }
 }
 
-class HistogramBuilder {
+// Accumulates a Histogram (RunStats) value by value.
+internal class HistogramBuilder {
     private val values = sortedMapOf<Int, Int>()
     private var count = 0
     private var sum = 0L

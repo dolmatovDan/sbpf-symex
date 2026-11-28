@@ -67,8 +67,8 @@ class FormulaStatsTest {
     @Test
     fun deepTermDoesNotOverflow() = withContext {
         var expr = symbol(0)
-        repeat(10_000) { expr = mkBvAddExpr(expr, symbol(it + 1)) }
-        assertEquals(10_001, FormulaWalker().depth(expr))
+        repeat(100_000) { expr = mkBvAddExpr(expr, symbol(it + 1)) }
+        assertEquals(100_001, FormulaWalker().depth(expr))
     }
 
     private val ix8 = InputSpec(ByteArray(32), IxMode.Symbolic(8))
@@ -94,7 +94,7 @@ class FormulaStatsTest {
     // r10 - 0x200 + r3, r3 the symbolic first byte: a symbolic stack address.
     private val stackAt = bin(BinOp.Add, bin(BinOp.Add, reg(10), imm((-0x200L).toULong())), reg(3))
 
-    // ldxb r3, [r2]; r4 = r3 ^ (r3 >> 1), k times; stxdw [r10-8], ldxb [r1 + r4] read into r5: the depth of the
+    // ldxb r3, [r2]; ldxb r5, [r1 + (f^k(r3) & 0xff)] with f(e) = e ^ (e >> 1); stxdw [r10-8], r5: the depth of the
     // address of a symbolic load is part of the loaded value.
     private fun loadDepth(k: Int): Int {
         val address = (0 until k).fold(reg(3) as Expr) { e, _ -> bin(BinOp.Xor, e, bin(BinOp.Lshr, e, imm(1uL))) }
@@ -109,6 +109,33 @@ class FormulaStatsTest {
     @Test
     fun symbolicLoadCarriesAddressDepth() {
         assertTrue(loadDepth(4) >= loadDepth(1) + 3, "deeper address, deeper value")
+    }
+
+    // ldxb r3, [r2]; r4 = r3; r4 = r4 + (r4 >> 1), k times; if (r4 == 0): two paths. The input byte is a read of
+    // input0 at a constant index (depth 2), r3 its zero extension (3); each step adds 2: r4 has depth 3 + 2k. The
+    // branch query is the path constraints plus the negated condition, not(eq(r4, 0)), 5 + 2k deep. Every query also
+    // carries 4 assertions of usvm itself: input0 is not null, and the types of the three array references.
+    @Test
+    fun machineReportsQueriesAndRegisters() {
+        val k = 3
+        val steps = List(k) { assign(2 + it, 4, bin(BinOp.Add, reg(4), bin(BinOp.Lshr, reg(4), imm(1uL)))) }
+        val stats = measure(
+            load(0, 3, Width.W8, reg(2)),
+            assign(1, 4, reg(3)),
+            *steps.toTypedArray(),
+            exit = { Exit.Branch(it, Expr.Cmp(CmpOp.Eq, reg(4), imm(0uL)), 1000, 1001) },
+        )
+        assertEquals(mapOf("Exited" to 2), stats.machine.paths)
+        with(stats.f) {
+            // The initial query (usvm's 4 only) and the branch one.
+            assertEquals(mapOf(4 to 1, 5 to 1), queryAssertions.values)
+            assertEquals(5 + 2 * k, queryDepth.max)
+            assertEquals(1, queryReadings.max)
+            assertEquals(1, uniqueReadingLog.count)
+            // r0–r10 of both paths; r4 is the deepest, r3 next.
+            assertEquals(2 * 11, registerDepth.count)
+            assertEquals(3 + 2 * k, registerDepth.max)
+        }
     }
 
     // N stores by symbolic addresses, then a symbolic load whose value is branched on: the read that reaches the
