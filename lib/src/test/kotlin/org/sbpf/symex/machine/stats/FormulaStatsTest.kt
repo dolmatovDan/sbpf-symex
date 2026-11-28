@@ -8,6 +8,7 @@ import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Expr
 import org.sbpf.symex.ir.Stmt
 import org.sbpf.symex.ir.Width
+import org.sbpf.symex.machine.REGISTER_COUNT
 import org.sbpf.symex.machine.SbpfComponents
 import org.sbpf.symex.machine.SbpfContext
 import org.sbpf.symex.machine.SbpfMachine
@@ -133,7 +134,7 @@ class FormulaStatsTest {
             assertEquals(1, queryReadings.max)
             assertEquals(1, uniqueReadingLog.count)
             // r0–r10 of both paths; r4 is the deepest, r3 next.
-            assertEquals(2 * 11, registerDepth.count)
+            assertEquals(2 * REGISTER_COUNT, registerDepth.count)
             assertEquals(3 + 2 * k, registerDepth.max)
         }
     }

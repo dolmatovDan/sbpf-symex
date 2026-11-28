@@ -120,9 +120,10 @@ class SbpfStats(val mode: StatsMode) {
         walked { storedValueDepth.add(walker.depth(value)) }
     }
 
-    fun onFinalRegisters(registers: List<UExpr<*>>) {
+    // The registers are built only when the walk is on.
+    fun onFinalRegisters(registers: () -> List<UExpr<*>>) {
         val walker = walker ?: return
-        walked { registers.forEach { registerDepth.add(walker.depth(it)) } }
+        walked { registers().forEach { registerDepth.add(walker.depth(it)) } }
     }
 
     private inline fun walked(block: () -> Unit) = timed(block) { walkNanos += it }

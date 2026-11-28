@@ -113,9 +113,12 @@ class SbpfMachine(
     }
 }
 
+// r0–r10 of the current frame as formulas.
+fun SbpfState.registerExprs(): List<UExpr<KBv64Sort>> =
+    List(REGISTER_COUNT) { memory.stack.readRegister(it, ctx.bv64Sort) }
+
 // r0–r10 at the end of the path, evaluated in the path's model.
-fun SbpfState.registers(): List<ULong> =
-    List(REGISTER_COUNT) { valueOf(memory.stack.readRegister(it, ctx.bv64Sort)) }
+fun SbpfState.registers(): List<ULong> = registerExprs().map { valueOf(it) }
 
 // Trace in runner format: r0–r10 and pc per entry.
 fun SbpfState.traceValues(): List<List<ULong>> =

@@ -1,8 +1,8 @@
 package org.sbpf.symex.machine.stats
 
-import org.sbpf.symex.machine.REGISTER_COUNT
 import org.sbpf.symex.machine.SbpfResult
 import org.sbpf.symex.machine.SbpfState
+import org.sbpf.symex.machine.registerExprs
 import org.usvm.statistics.UMachineObserver
 
 // Paths by outcome, forks per step, the final registers of each path (for StatsMode.Full). Steps and the total time
@@ -24,7 +24,7 @@ class StatsObserver(private val stats: SbpfStats) : UMachineObserver<SbpfState> 
         }
         stats.onPathFinished(outcome)
         if (stateReachable) {
-            stats.onFinalRegisters(List(REGISTER_COUNT) { state.memory.stack.readRegister(it, state.ctx.bv64Sort) })
+            stats.onFinalRegisters { state.registerExprs() }
         }
     }
 }
