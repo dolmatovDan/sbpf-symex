@@ -193,7 +193,6 @@ class SbpfMachineTest {
         assertEquals(2 + 3 * 10 + 1, path.trace.size)
     }
 
-    // A trap ends the path with its error; the VM records the instruction before failing on it.
     // With a symbolic r0 both sides of the exit are paths: success with r0 = 0 and the error code otherwise.
     @Test
     fun symbolicExitCode() {
@@ -210,6 +209,7 @@ class SbpfMachineTest {
         assertEquals("exit with r0 = 0x${code.toString(16)}", failure.detail)
     }
 
+    // A trap ends the path with its error; the VM records the instruction before failing on it.
     @Test
     fun trapUnsupportedInstruction() {
         val ir = module(
