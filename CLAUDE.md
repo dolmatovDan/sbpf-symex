@@ -16,10 +16,12 @@ README.md (in Russian) is the main design doc and roadmap ("План" checklist)
 ./gradlew :lib:test --tests 'org.sbpf.symex.machine.SbpfMachineTest'   # one class
 ./gradlew :lib:test --tests 'org.sbpf.symex.DiffTest'                  # differential tests vs. runner
 ./gradlew :lib:dependencyInsight --dependency ksmt-core                # check KSMT version wasn't bumped
+./gradlew bench                                   # metrics benchmarks -> lib/build/metrics/*.json
 ```
 
 - `test` depends on `buildSbpfLift`, which runs `cargo build --release -p sbpf-lift-cli` in `../sbpf-ir` (override path with `-PsbpfIr=<path>`, relative to repo root). So tests need Rust and the sibling `sbpf-ir` checkout; its version is not pinned.
 - The sbpf-lift binary, `sbpf-ir/tests/examples` and `sbpf-ir/tests/programs/bin` are declared test inputs, so changing the lifter re-runs tests.
+- `bench` runs only tests tagged `bench` (`test` excludes them, so `build` and CI skip them) and, unlike `test`, does not depend on `buildSbpfLift`: its workloads are built in Kotlin.
 - CI (`.github/workflows/ci.yml`) checks out `sbpf-ir` main next to this repo and runs `./gradlew build`.
 
 ## Architecture
@@ -34,9 +36,10 @@ Pipeline: IR JSON → Kotlin model (`ir/`) → usvm `ApplicationGraph` → `UMac
   - `SbpfInterpreter`: `when` over step kind; `branch` forks into then/else (no fork when then == else), `check` forks a failing path, `trap` ends the path with its error, `load`/`store` go through `memory/` (constant address: checked in Kotlin; symbolic: one fork on the bounds condition, `AccessViolation` on the other side). Calls and syscalls are not executed yet. `ExprTranslator` maps IR ops 1:1 to KSMT bitvector terms via `SbpfContext` helpers (`zext`/`sext`/`trunc`/`bswap`).
   - `memory/`: `MemoryLayout` (regions for the sBPF version: rodata from `ro_region`, stack, heap, input; `findRegion`, 32-bit `key = (slot << 28) | offset` and its symbolic twin, `accessCondition`), `Input.kt` (`InputSpec`: input region without accounts, `IxMode.Concrete`/`Symbolic`, base58), `SbpfMemory.kt` (one usvm byte array `mem` for all writable regions, instruction data copied from the input array `input0` by `memcpy`, non-zero layout bytes as constants, concrete ix as path constraints; rodata lives in its own array `ro`, a symbolic load reads `ite(in rodata, ro[offset], mem[key])`; byte folding `mergedExtract` because KSMT folds `concat(extract…)` only in its full rewriter). Details and the VM analysis: `../memory-notes.md`.
   - `Loops.kt` + `SbpfLoopTracker`: natural loops on the module-wide block graph (dominators from a virtual root over all function entries; a jump into another function is an ordinary edge), fork points via post-dominators of the iteration graph (as `JcLoopTracker`); feeds usvm `LoopLimiterPs`. `loopIterationLimit = L` keeps paths with 0..L symbolic iterations (passed as is, TSA passes L - 1); cut paths are dropped silently; irreducible loops are not found.
-  - `SbpfMachine(module, options, recordTrace, input: InputSpec, heapSize)`: `input` is the program id + instruction data (`IxMode.Concrete`/`Symbolic`), `heapSize` defaults to `DEFAULT_HEAP_SIZE` (32 KiB). DFS wrapped in `LoopLimiterPs`, step limit, `throwExceptionOnStepFailure = true`; `results()` must be read before `close()` (it owns the solver and context). `TraceObserver` records r0–r10 + pc before each instruction in the runner's format (none for `next` without pc and for `trap ExecutionOverrun`, which the VM raises before tracing).
+  - `SbpfMachine(module, options, recordTrace, input: InputSpec, heapSize, statsMode)`: `input` is the program id + instruction data (`IxMode.Concrete`/`Symbolic`), `heapSize` defaults to `DEFAULT_HEAP_SIZE` (32 KiB). DFS wrapped in `LoopLimiterPs`, step limit, `throwExceptionOnStepFailure = true`; `results()` must be read before `close()` (it owns the solver and context). `TraceObserver` records r0–r10 + pc before each instruction in the runner's format (none for `next` without pc and for `trap ExecutionOverrun`, which the VM raises before tracing).
   - `SbpfTypeSystem.topTypeStream` is a single-type stream (as TSA): with an empty one the type solver rejects every state once a static ref (`input0`) exists.
-- `result/PathResult` — the only boundary tests see: status, error, final registers, trace.
+  - `stats/`: run metrics (`StatsMode.Off`/`Time`/`Full`, report `SbpfMachine.stats(): RunStats?`, also after `analyze` threw). `SbpfStats` is the collector (all hooks no-ops when off); `MeasuredSolver` (in `SbpfComponents.mkSolver`) times usvm queries and, via usvm `observeSolverQueries`, SMT checks; `SbpfInterpreter.memoryAccess` times loads/stores minus nested queries and walks; `StatsObserver` counts paths and forks; `FormulaWalker` (Full) walks formulas as a DAG with an explicit stack, descending into the index of collection reads and measuring their update logs. Every query is walked whole; depths are memoized in a weak map (the usvm context is GC-managed).
+- `result/PathResult` — the only boundary tests see: status, error, final registers, trace. `result/RunStats` — the metrics report (serializable).
 
 ### Testing model
 
