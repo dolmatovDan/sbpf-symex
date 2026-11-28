@@ -10,7 +10,6 @@ import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.memory.DEFAULT_HEAP_SIZE
 import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.memory.accessCondition
-import org.sbpf.symex.machine.memory.accountSpaceConditions
 import org.sbpf.symex.machine.memory.initializeMemory
 import org.sbpf.symex.machine.memory.loadConst
 import org.sbpf.symex.machine.memory.loadSymbolic

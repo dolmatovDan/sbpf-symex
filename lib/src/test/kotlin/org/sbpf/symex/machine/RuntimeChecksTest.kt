@@ -111,6 +111,10 @@ class RuntimeChecksTest {
         assertEquals(PathStatus.Success, path.status)
         assertContentEquals(other, path.accounts.single().owner)
         assertEquals("ModifiedProgramId", errorOf(inputOf(account(1, data = ByteArray(8) { 1 })), *newOwner))
+        // Below the rent-exempt minimum, the relaxed rent rule holds only for an unchanged owner.
+        val poor = inputOf(account(1, lamports = Field.Concrete(500_000uL)))
+        assertEquals(null, errorOf(poor, assign(0, 3, imm(0uL))), "the same account, owner untouched")
+        assertEquals("InsufficientFundsForRent", errorOf(poor, *newOwner))
         assertEquals("ModifiedProgramId", errorOf(inputOf(account(1, writable = false)), *newOwner))
         val ownerByte = store(0, Width.W8, at(1, 48), imm(1uL, Width.W8))
         assertEquals("ModifiedProgramId", errorOf(inputOf(account(1, owned = false)), ownerByte))

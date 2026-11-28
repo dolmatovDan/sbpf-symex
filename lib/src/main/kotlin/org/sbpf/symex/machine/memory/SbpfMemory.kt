@@ -75,12 +75,11 @@ fun SbpfState.initializeMemory(module: IrModule, input: InputSpec, heapSize: ULo
     }
     constrainBytes(input.ix, inputLayout.ixOffset)
     val keys = mutableListOf<UExpr<UBvSort>>()
-    inputLayout.entries.forEachIndexed { index, laid ->
-        if (laid !is InputLayout.AccountEntry) return@forEachIndexed
-        val account = (input.entries[index] as InputEntry.Account).spec
-        val isSigner = writeField(index, AccountField.IsSigner, laid.flags + 1)
-        val key = writeField(index, AccountField.Key, laid.key)
-        val lamports = writeField(index, AccountField.Lamports, laid.lamports)
+    for (laid in inputLayout.accounts) {
+        val account = laid.account
+        val isSigner = writeField(laid.entry, AccountField.IsSigner, laid.flags + 1)
+        val key = writeField(laid.entry, AccountField.Key, laid.key)
+        val lamports = writeField(laid.entry, AccountField.Lamports, laid.lamports)
         // The serializer writes the flag as 0 or 1: other byte values would give paths no run can take.
         pathConstraints += mkBvUnsignedLessOrEqualExpr(isSigner, mkBv(1, bv8Sort))
         (account.isSigner as? Field.Concrete)?.let {

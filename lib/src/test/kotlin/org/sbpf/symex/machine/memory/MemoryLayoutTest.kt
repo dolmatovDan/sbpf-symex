@@ -154,6 +154,8 @@ class MemoryLayoutTest {
             assertEquals(entry, l.accountDataRange(spare))
             assertEquals(entry, l.accountDataRange(spare + 10239uL))
             assertNull(l.accountDataRange(spare + 10240uL), "pad8 or rent_epoch after the spare")
+            assertNull(l.accountDataRange(spare + 10236uL, 8), "an access crossing the end of the space")
+            assertEquals(entry, l.accountDataRange(spare + 10232uL, 8))
         }
         assertNull(l.accountDataRange(MM_INPUT_START + withAccounts.entry(1).lamports.toULong()))
         assertNull(l.accountDataRange(MM_STACK_START))

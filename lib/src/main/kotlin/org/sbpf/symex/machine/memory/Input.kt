@@ -107,7 +107,10 @@ class InputLayout(private val spec: InputSpec) {
         val end: Int
     }
 
-    class AccountEntry(override val start: Int, val dataLength: Int) : Entry {
+    // A full account: `entry` is its index among the input entries, `account` what the runtime serializes.
+    class AccountEntry(override val start: Int, val entry: Int, val account: AccountSpec) : Entry {
+        val dataLength: Int get() = account.data.length
+
         // 0xFF, is_signer, is_writable, executable, then 4 bytes the entrypoint uses for the original data length.
         val flags: Int get() = start
         val key: Int get() = start + 8
@@ -133,9 +136,9 @@ class InputLayout(private val spec: InputSpec) {
 
     init {
         var offset = 8
-        entries = spec.entries.map { entry ->
+        entries = spec.entries.mapIndexed { index, entry ->
             val laid = when (entry) {
-                is InputEntry.Account -> AccountEntry(offset, entry.spec.data.length)
+                is InputEntry.Account -> AccountEntry(offset, index, entry.spec)
                 is InputEntry.Duplicate -> DuplicateEntry(offset, entry.of)
             }
             offset = laid.end
@@ -143,6 +146,9 @@ class InputLayout(private val spec: InputSpec) {
         }
         ixLenOffset = offset
     }
+
+    // The full accounts, in the order of their entries: the input's accounts without duplicates.
+    val accounts: List<AccountEntry> = entries.filterIsInstance<AccountEntry>()
 
     val ixOffset: Int get() = ixLenOffset + 8
     val programIdOffset: Int get() = ixOffset + spec.ix.length
@@ -158,7 +164,7 @@ class InputLayout(private val spec: InputSpec) {
     // Byte strings that come from the input array: the instruction data and the data of every full account.
     val inputRanges: List<IntRange>
         get() = listOf(ixOffset until ixOffset + spec.ix.length) +
-            entries.filterIsInstance<AccountEntry>().map { it.data until it.spare }
+            accounts.map { it.data until it.spare }
 
     // Bytes with known values: the whole region except the input ranges and the account fields read as symbols
     // (is_signer, key, lamports), which are left as zeros here and must be skipped by the caller (see isKnown).
@@ -167,7 +173,7 @@ class InputLayout(private val spec: InputSpec) {
         entries.forEachIndexed { index, laid ->
             when (laid) {
                 is AccountEntry -> {
-                    val account = (spec.entries[index] as InputEntry.Account).spec
+                    val account = laid.account
                     bytes[laid.flags] = NON_DUP_MARKER
                     bytes[laid.flags + 2] = account.isWritable.toByte()
                     bytes[laid.flags + 3] = account.executable.toByte()

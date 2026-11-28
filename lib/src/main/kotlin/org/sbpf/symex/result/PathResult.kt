@@ -7,8 +7,6 @@ import org.sbpf.symex.machine.SbpfResult
 import org.sbpf.symex.machine.SbpfState
 import org.sbpf.symex.machine.byteValue
 import org.sbpf.symex.machine.memory.AccountField
-import org.sbpf.symex.machine.memory.InputEntry
-import org.sbpf.symex.machine.memory.InputLayout
 import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.memory.accountField
 import org.sbpf.symex.machine.memory.initialInputByte
@@ -83,10 +81,9 @@ fun SbpfState.toPathResult(): PathResult {
 // serialized: a run that changes it does not end in success (RuntimeChecks).
 private fun SbpfState.accounts(after: Boolean): List<AccountResult> {
     val input = memoryModel.layout.input
-    return input.layout.entries.mapIndexedNotNull { index, laid ->
-        if (laid !is InputLayout.AccountEntry) return@mapIndexedNotNull null
-        val spec = (input.entries[index] as InputEntry.Account).spec
-        val keySymbol = accountField(index, AccountField.Key)
+    return input.layout.accounts.map { laid ->
+        val spec = laid.account
+        val keySymbol = accountField(laid.entry, AccountField.Key)
         val key = ByteArray(InputSpec.PUBKEY_SIZE) {
             byteValue(ctx.mkBvExtractExpr(8 * it + 7, 8 * it, keySymbol).asExpr(ctx.bv8Sort))
         }
@@ -103,7 +100,7 @@ private fun SbpfState.accounts(after: Boolean): List<AccountResult> {
             AccountResult(
                 key = key,
                 owner = spec.owner,
-                lamports = valueOf(accountField(index, AccountField.Lamports)),
+                lamports = valueOf(accountField(laid.entry, AccountField.Lamports)),
                 data = ByteArray(laid.dataLength) { byteValue(initialInputByte(laid.data + it)) },
                 executable = spec.executable,
             )

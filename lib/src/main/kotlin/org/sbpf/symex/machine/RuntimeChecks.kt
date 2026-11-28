@@ -1,7 +1,6 @@
 package org.sbpf.symex.machine
 
 import org.sbpf.symex.machine.memory.AccountField
-import org.sbpf.symex.machine.memory.InputEntry
 import org.sbpf.symex.machine.memory.InputLayout
 import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.memory.accountField
@@ -24,10 +23,7 @@ import java.math.BigInteger
 // a breaking side.
 fun SbpfStepScope.runtimeChecks(ctx: SbpfContext): Boolean {
     val input = calcOnState { memoryModel.layout.input }
-    val accounts = input.layout.entries.mapIndexedNotNull { index, laid ->
-        if (input.entries[index] !is InputEntry.Account) return@mapIndexedNotNull null
-        calcOnState { AccountState(this, index, laid as InputLayout.AccountEntry, input) }
-    }
+    val accounts = input.layout.accounts.map { laid -> calcOnState { AccountState(this, laid, input.programId) } }
     for (account in accounts) {
         if (!account.deserializationChecks(this, ctx)) return false
     }
@@ -43,9 +39,10 @@ fun SbpfStepScope.runtimeChecks(ctx: SbpfContext): Boolean {
 }
 
 // One full input entry: the values before the run and what the program left in the input region.
-private class AccountState(state: SbpfState, val entry: Int, laid: InputLayout.AccountEntry, input: InputSpec) {
-    val spec = (input.entries[entry] as InputEntry.Account).spec
-    val owned = spec.owner.contentEquals(input.programId)
+private class AccountState(state: SbpfState, laid: InputLayout.AccountEntry, programId: ByteArray) {
+    val entry = laid.entry
+    val spec = laid.account
+    val owned = spec.owner.contentEquals(programId)
     val writable = spec.isWritable
     val dataLength = laid.dataLength
     val key = state.accountField(entry, AccountField.Key)

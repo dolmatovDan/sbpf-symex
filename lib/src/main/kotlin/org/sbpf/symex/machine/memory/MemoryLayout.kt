@@ -112,20 +112,48 @@ class MemoryLayout(
         rodata = MemoryRegion(RegionKind.Rodata, roRegion.vaddr, roRegion.data.size.toULong(), writable = false)
     }
 
+    // The address space of a full account, as VM addresses: its data [start, dataEnd), then the realloc spare up to
+    // spaceEnd. Built once; every account predicate below walks this list.
+    private class AccountSpace(val laid: InputLayout.AccountEntry, val canChange: Boolean) {
+        val start: ULong = MM_INPUT_START + laid.data.toULong()
+        val dataEnd: ULong = MM_INPUT_START + laid.spare.toULong()
+        val spaceEnd: ULong = MM_INPUT_START + laid.spaceEnd.toULong()
+
+        // Whether the whole access [addr, addr + n) lies in the space.
+        fun holds(addr: ULong, n: Int): Boolean = addr >= start && addr <= spaceEnd - n.toULong()
+
+        fun holds(ctx: SbpfContext, addr: UExpr<UBvSort>, n: Int): UBoolExpr = with(ctx) {
+            mkAnd(
+                mkBvUnsignedGreaterOrEqualExpr(addr, mkBv(start.toLong(), 64u)),
+                mkBvUnsignedLessOrEqualExpr(addr, mkBv((spaceEnd - n.toULong()).toLong(), 64u)),
+            )
+        }
+
+        // The name of a violation in this space (vm.rs:393-440), or null for a store into data the program may
+        // change: such a store succeeds or grows the data, it is never a violation.
+        fun violationName(store: Boolean): String? = when {
+            store && !laid.account.isWritable -> "ReadonlyDataModified"
+            store -> if (canChange) null else "ExternalAccountDataModified"
+            canChange -> "InvalidRealloc"
+            else -> "AccountDataTooSmall"
+        }
+    }
+
+    private val accountSpaces: List<AccountSpace> =
+        input.layout.accounts.map { AccountSpace(it, input.canChangeData(it.account)) }
+
     // The input region in pieces (memory-notes.md, 3.2): the shared buffer up to the data of each full account, the
     // data itself (writable only if the program may change it), nothing for the realloc spare, the buffer again from
     // the end of the spare. The data of an account without data is an empty piece and is left out.
     val inputRegions: List<MemoryRegion> = buildList {
-        val layout = input.layout
         var bufferStart = 0
-        layout.entries.forEachIndexed { index, entry ->
-            if (entry !is InputLayout.AccountEntry) return@forEachIndexed
-            add(inputPiece(RegionKind.InputBuffer, bufferStart, entry.data, writable = true))
-            val account = (input.entries[index] as InputEntry.Account).spec
-            add(inputPiece(RegionKind.AccountData(index), entry.data, entry.spare, input.canChangeData(account)))
-            bufferStart = entry.spaceEnd
+        for (space in accountSpaces) {
+            val laid = space.laid
+            add(inputPiece(RegionKind.InputBuffer, bufferStart, laid.data, writable = true))
+            add(inputPiece(RegionKind.AccountData(laid.entry), laid.data, laid.spare, space.canChange))
+            bufferStart = laid.spaceEnd
         }
-        add(inputPiece(RegionKind.InputBuffer, bufferStart, layout.size, writable = true))
+        add(inputPiece(RegionKind.InputBuffer, bufferStart, input.layout.size, writable = true))
     }.filter { it.size > 0uL }
 
     val regions: List<MemoryRegion> = listOf(rodata, stack, heap) + inputRegions
@@ -139,65 +167,42 @@ class MemoryLayout(
         filter: (MemoryRegion) -> Boolean = { true },
     ): MemoryRegion? = regions.firstOrNull { filter(it) && it.contains(addr, n) && (it.writable || !store) }
 
-    // The full account entry whose address space [data, data + data_len + 10240) holds the whole access
+    // The entry of the full account whose address space [data, data + data_len + 10240) holds the whole access
     // [addr, addr + n), or null. The runtime names an access violation there after the account (vm.rs:393-440).
-    fun accountDataRange(addr: ULong, n: Int = 1): Int? {
-        if (addr < MM_INPUT_START) return null
-        val offset = addr - MM_INPUT_START
-        return input.layout.entries.indexOfFirst {
-            it is InputLayout.AccountEntry && offset >= it.data.toULong() &&
-                offset + n.toULong() <= it.spaceEnd.toULong()
-        }.takeIf { it >= 0 }
-    }
+    fun accountDataRange(addr: ULong, n: Int = 1): Int? = accountSpaces.firstOrNull { it.holds(addr, n) }?.laid?.entry
 
     // The name the runtime gives to an access violation of n bytes at addr (memory-notes.md, 3.3): inside an
     // account's address space it depends on what the program may do with the data, elsewhere it is
     // ProgramFailedToComplete. A store the program may make there either succeeds or grows the data (isGrowth), so it
     // never reaches here.
     fun accessViolationName(addr: ULong, n: Int, store: Boolean): String {
-        val entry = accountDataRange(addr, n) ?: return PROGRAM_FAILED
-        return checkNotNull(violationNameIn(entry, store)) {
+        val space = accountSpaces.firstOrNull { it.holds(addr, n) } ?: return PROGRAM_FAILED
+        return checkNotNull(space.violationName(store)) {
             "a store at 0x${addr.toString(16)} into data the program may change"
         }
     }
 
-    // The name of a violation inside the address space of the full account at `entry`, or null for a store into data
-    // the program may change: such a store succeeds or grows the data, it is never a violation.
-    fun violationNameIn(entry: Int, store: Boolean): String? {
-        val account = (input.entries[entry] as InputEntry.Account).spec
-        val canChange = input.canChangeData(account)
-        return when {
-            store && !account.isWritable -> "ReadonlyDataModified"
-            store -> if (canChange) null else "ExternalAccountDataModified"
-            canChange -> "InvalidRealloc"
-            else -> "AccountDataTooSmall"
-        }
-    }
-
-    // Data of the accounts the program may change, as [start, end), with the end of their address space (data, then
-    // the realloc spare).
-    private val changeableData: List<Triple<ULong, ULong, ULong>> = input.layout.entries.mapIndexedNotNull { i, laid ->
-        val account = (input.entries[i] as? InputEntry.Account)?.spec ?: return@mapIndexedNotNull null
-        if (laid !is InputLayout.AccountEntry || !input.canChangeData(account)) return@mapIndexedNotNull null
-        val at = { offset: Int -> MM_INPUT_START + offset.toULong() }
-        Triple(at(laid.data), at(laid.spare), at(laid.spaceEnd))
-    }
+    // One condition per name the runtime gives to a violation inside an account's address space: the access
+    // [addr, addr + n) lies entirely in such a space. The spaces do not overlap. At most two names per access kind
+    // (with ProgramFailedToComplete for the rest, three classes), so splitting a violation by name costs a few solver
+    // checks however many accounts there are.
+    fun accountSpaceConditions(ctx: SbpfContext, addr: UExpr<UBvSort>, n: Int, store: Boolean): Map<String, UBoolExpr> =
+        accountSpaces.filter { it.spaceEnd - it.start >= n.toULong() }
+            .mapNotNull { space -> space.violationName(store)?.let { it to space.holds(ctx, addr, n) } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, conditions) -> ctx.mkOr(conditions) }
 
     // A store of n bytes at addr the runtime would let grow the data of an account (the access violation handler,
     // transaction.rs:518-622): inside the address space of an account whose data the program may change, but not
     // entirely inside its current data. The machine does not model the growth.
-    fun isGrowth(addr: ULong, n: Int): Boolean = changeableData.any { (start, end, spaceEnd) ->
-        addr >= start && addr <= spaceEnd - n.toULong() && addr > end - n.toULong()
+    fun isGrowth(addr: ULong, n: Int): Boolean = accountSpaces.any {
+        it.canChange && it.holds(addr, n) && addr > it.dataEnd - n.toULong()
     }
 
     // The same as a formula over a symbolic address.
     fun growthCondition(ctx: SbpfContext, addr: UExpr<UBvSort>, n: Int): UBoolExpr = with(ctx) {
-        val cases = changeableData.map { (start, end, spaceEnd) ->
-            mkAnd(
-                mkBvUnsignedGreaterOrEqualExpr(addr, mkBv(start.toLong(), 64u)),
-                mkBvUnsignedLessOrEqualExpr(addr, mkBv((spaceEnd - n.toULong()).toLong(), 64u)),
-                mkBvUnsignedGreaterExpr(addr, mkBv((end - n.toULong()).toLong(), 64u)),
-            )
+        val cases = accountSpaces.filter { it.canChange && it.spaceEnd - it.start >= n.toULong() }.map {
+            mkAnd(it.holds(ctx, addr, n), mkBvUnsignedGreaterExpr(addr, mkBv((it.dataEnd - n.toULong()).toLong(), 64u)))
         }
         if (cases.isEmpty()) falseExpr else mkOr(cases)
     }
@@ -221,30 +226,6 @@ fun key(addr: ULong): Int {
     val offset = addr and 0xFFFFFFFFuL
     require(slot <= MAX_SLOT && offset <= MAX_OFFSET) { "address 0x${addr.toString(16)} has no key" }
     return (slot.toInt() shl OFFSET_BITS) or offset.toInt()
-}
-
-// Per violation name: the access [addr, addr + n) lies entirely in the address space [data, data + data_len + 10240)
-// of an account where the runtime gives a violation that name (accessViolationName). The spaces do not overlap.
-// Grouped by the name the runtime gives to a violation there (violationNameIn): one condition per name, at most two
-// per access kind, so that splitting a violation by name costs a few solver checks however many accounts there are.
-fun MemoryLayout.accountSpaceConditions(
-    ctx: SbpfContext,
-    addr: UExpr<UBvSort>,
-    n: Int,
-    store: Boolean,
-): Map<String, UBoolExpr> = with(ctx) {
-    input.layout.entries.withIndex()
-        .mapNotNull { (index, laid) -> (laid as? InputLayout.AccountEntry)?.let { index to it } }
-        .filter { (_, laid) -> laid.spaceEnd - laid.data >= n }
-        .mapNotNull { (index, laid) ->
-            val name = violationNameIn(index, store) ?: return@mapNotNull null
-            name to mkAnd(
-                mkBvUnsignedGreaterOrEqualExpr(addr, mkBv((MM_INPUT_START + laid.data.toULong()).toLong(), 64u)),
-                mkBvUnsignedLessOrEqualExpr(addr, mkBv((MM_INPUT_START + (laid.spaceEnd - n).toULong()).toLong(), 64u)),
-            )
-        }
-        .groupBy({ it.first }, { it.second })
-        .mapValues { (_, spaces) -> mkOr(spaces) }
 }
 
 private const val PROGRAM_FAILED = "ProgramFailedToComplete"

@@ -68,6 +68,14 @@ class AccountAccessTest {
         assertEquals("AccountDataTooSmall", errorOf(writable = false, owned = true, crossing), "crossing the data end")
     }
 
+    // An access that starts in an account's address space but ends past it is not renamed either: a load of 8 bytes
+    // at the last 4 bytes of the spare (spare 104 .. 10344, then rent_epoch).
+    @Test
+    fun accessCrossingTheSpaceEnd() {
+        val crossing = load(0, 3, Width.W64, at(1, 104 + 10236))
+        assertEquals("ProgramFailedToComplete", errorOf(writable = false, owned = true, crossing))
+    }
+
     // Outside the accounts' data the runtime does not rename the error.
     @Test
     fun accessElsewhere() {
@@ -82,6 +90,9 @@ class AccountAccessTest {
     @Test
     fun storeIntoSpareIsNotSupported() {
         assertFailsWith<NotImplementedError> { errorOf(writable = true, owned = true, storeIntoSpare) }
+        SbpfMachine(program(storeIntoSpare), input = input(writable = true, owned = true)).use { machine ->
+            assertTrue(machine.analyze().single().result is SbpfResult.Unsupported, "a path of its own, not a crash")
+        }
         assertEquals("ReadonlyDataModified", errorOf(writable = false, owned = true, storeIntoSpare))
     }
 
@@ -114,6 +125,38 @@ class AccountAccessTest {
         SbpfMachine(ir, input = input(writable = false, owned = true, ix = BytesMode.Symbolic(1))).use { machine ->
             val errors = machine.analyze().map { it.toPathResult().error }
             assertEquals(listOf("ProgramFailedToComplete", "ReadonlyDataModified"), errors.sortedBy { it })
+        }
+    }
+
+    // Three accounts with 8 bytes of data each (entries of 10344 bytes): read-only, writable foreign, read-only. A
+    // store at the data of entry k = ix[0] & 3 (k = 3 is past the input) is a violation everywhere; the two read-only
+    // accounts share a name and a path, the others get one each.
+    @Test
+    fun violationClassesAreGroupedByName() {
+        fun account(writable: Boolean, owned: Boolean) = InputEntry.Account(
+            AccountSpec(
+                key = Field.Symbolic,
+                owner = if (owned) PROGRAM_ID else ByteArray(32),
+                lamports = Field.Symbolic,
+                data = BytesMode.Symbolic(8),
+                isWritable = writable,
+            ),
+        )
+        val input = InputSpec(
+            PROGRAM_ID,
+            BytesMode.Symbolic(1),
+            listOf(account(false, true), account(true, false), account(false, true)),
+        )
+        val ir = program(
+            load(0, 3, Width.W8, reg(2)),
+            assign(1, 4, bin(BinOp.And, reg(3), imm(3uL))),
+            assign(2, 4, bin(BinOp.Mul, reg(4), imm(10344uL))),
+            store(3, Width.W8, bin(BinOp.Add, at(1, 96), reg(4)), imm(1uL, Width.W8)),
+        )
+        SbpfMachine(ir, input = input).use { machine ->
+            val errors = machine.analyze().map { it.toPathResult().error }
+            val expected = listOf("ExternalAccountDataModified", "ProgramFailedToComplete", "ReadonlyDataModified")
+            assertEquals(expected, errors.sortedBy { it })
         }
     }
 
