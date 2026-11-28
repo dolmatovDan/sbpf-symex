@@ -194,6 +194,38 @@ class InputLayout(private val spec: InputSpec) {
         }
     }
 
+    // What the byte at offset is. Fields of an account carry its entry index; the rest belongs to no entry.
+    fun fieldAt(offset: Int): InputField {
+        require(offset in 0 until size) { "offset $offset is outside the input of $size bytes" }
+        val entryIndex = entries.indexOfFirst { offset >= it.start && offset < it.end }
+        if (entryIndex >= 0) {
+            val kind = when (val laid = entries[entryIndex]) {
+                is DuplicateEntry -> InputFieldKind.Duplicate
+                is AccountEntry -> when {
+                    offset < laid.key -> InputFieldKind.Flags
+                    offset < laid.owner -> InputFieldKind.Key
+                    offset < laid.lamports -> InputFieldKind.Owner
+                    offset < laid.dataLen -> InputFieldKind.Lamports
+                    offset < laid.data -> InputFieldKind.DataLen
+                    offset < laid.spare -> InputFieldKind.Data
+                    offset < laid.spare + MAX_PERMITTED_DATA_INCREASE -> InputFieldKind.Spare
+                    offset < laid.rentEpoch -> InputFieldKind.Padding
+                    else -> InputFieldKind.RentEpoch
+                }
+            }
+            return InputField(entryIndex, kind)
+        }
+        val kind = when {
+            offset < 8 -> InputFieldKind.Count
+            offset < ixOffset -> InputFieldKind.IxLen
+            offset < programIdOffset -> InputFieldKind.Ix
+            offset < programIdOffset + InputSpec.PUBKEY_SIZE -> InputFieldKind.ProgramId
+            offset < pointersOffset -> InputFieldKind.Padding
+            else -> InputFieldKind.Pointers
+        }
+        return InputField(null, kind)
+    }
+
     // The entry a pointer of the SIMD-0449 array points to: the entry itself, or the original of a duplicate.
     private fun Entry.pointee(): Int = when (this) {
         is AccountEntry -> start
@@ -219,6 +251,29 @@ class InputLayout(private val spec: InputSpec) {
         }
     }
 }
+
+// A field of the input region: Flags covers the 8 bytes before the key (0xFF, is_signer, is_writable, executable and
+// the 4 bytes the entrypoint uses), Padding the pad8 before rent_epoch and before the account pointers.
+enum class InputFieldKind {
+    Count,
+    Flags,
+    Key,
+    Owner,
+    Lamports,
+    DataLen,
+    Data,
+    Spare,
+    Padding,
+    RentEpoch,
+    Duplicate,
+    IxLen,
+    Ix,
+    ProgramId,
+    Pointers,
+}
+
+// entry is the index of the input entry the field belongs to, null for the fields outside entries.
+data class InputField(val entry: Int?, val kind: InputFieldKind)
 
 private const val BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 

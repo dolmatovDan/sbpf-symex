@@ -47,13 +47,13 @@ val SbpfState.memoryModel: SbpfMemoryModel
 fun SbpfState.initializeMemory(module: IrModule, input: InputSpec, heapSize: ULong) = with(ctx) {
     require(input.entries.isEmpty()) { "accounts in the input region are not supported yet" }
     val inputLayout = input.layout
-    val layout = MemoryLayout(module.sbpfVersion, module.roRegion, inputLayout.size.toULong(), heapSize)
+    val layout = MemoryLayout(module.sbpfVersion, module.roRegion, input, heapSize)
     val mem = memory.allocConcrete(SbpfType)
     val input0 = memory.allocStatic(SbpfType)
     val ro = memory.allocConcrete(SbpfType)
     memoryModelOrNull = SbpfMemoryModel(layout, module.roRegion.data, mem, input0, ro)
 
-    val inputKey = key(layout.input.start)
+    val inputKey = key(MM_INPUT_START)
     if (input.ix.length > 0) {
         updateByteRegion { region ->
             copyInto(region, input0, inputLayout.ixOffset, inputKey + inputLayout.ixOffset, input.ix.length)
