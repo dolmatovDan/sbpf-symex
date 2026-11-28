@@ -11,6 +11,8 @@ class RunStats(
     val queries: QueryStats,
     val smt: SmtStats,
     val memory: MemoryStats,
+    // Only with StatsMode.Full.
+    val formulas: FormulaStats? = null,
 )
 
 @Serializable
@@ -18,8 +20,8 @@ class MachineStats(
     // The initial state and the machine loop.
     val runNanos: Long,
     val steps: ULong,
-    // Finished paths by outcome: Exited, Failed.<fault>, AccessViolation, Unreachable. Paths cut by the loop limiter
-    // are not here.
+    // Finished paths by outcome: Exited, Failed.<fault>, AccessViolation, Unreachable, Unfinished (terminated without
+    // a result). Paths cut by the loop limiter are not here.
     val paths: Map<String, Int>,
     val forks: ForkStats,
 )
@@ -31,7 +33,7 @@ class ForkStats(
     // States split off by forks.
     val forkedStates: Int,
     // Steps whose forks ran at least one SMT check.
-    val withSmtCheck: Int,
+    val stepsWithSmtCheck: Int,
 )
 
 // Queries to the usvm solver (USolverBase.check): translation, SMT checks, model decoding, type solving.
@@ -40,7 +42,7 @@ class QueryStats(
     val count: Int,
     // Constraints already false: unsat without the SMT solver.
     val trivial: Int,
-    // sat, unsat, unknown, failed (an exception).
+    // sat, unsat, unknown (USolverResult), failed (an exception).
     val results: Map<String, Int>,
     val nanos: Long,
 )
@@ -49,7 +51,7 @@ class QueryStats(
 @Serializable
 class SmtStats(
     val count: Int,
-    // KSolverStatus names; failed for an exception.
+    // sat, unsat, unknown (KSolverStatus), failed (an exception).
     val results: Map<String, Int>,
     val nanos: Long,
 )
@@ -65,4 +67,38 @@ class MemoryStats(
     val nanos: Long,
     // Solver queries nested in the accesses: the bounds fork of a symbolic address. nanos includes them.
     val solverNanos: Long,
+    // Formula walks nested in the accesses (StatsMode.Full, the walk of a bounds query). nanos includes them.
+    val walkNanos: Long,
+)
+
+// Shape of the formulas (StatsMode.Full). Size is the number of distinct nodes (terms are a DAG); depth counts every
+// node, ite and boolean ones included. A symbolic read is a collection read that reaches the solver; its log is the
+// update log it carries there.
+@Serializable
+class FormulaStats(
+    // Time of the walks themselves; the query and memory times do not include it.
+    val walkNanos: Long,
+    // Distinct terms walked in the run.
+    val uniqueTerms: Long,
+    // Per solver query (path constraints before translation): assertions, depth, size, reads, and the log of each
+    // read. A query repeats the constraints of the path, so these count them again on every fork.
+    val queryAssertions: Histogram,
+    val queryDepth: Histogram,
+    val querySize: Histogram,
+    val queryReadings: Histogram,
+    val readingLog: Histogram,
+    // The log of each distinct read, once per run.
+    val uniqueReadingLog: Histogram,
+    // r0–r10 of every finished path, and every value stored to memory.
+    val registerDepth: Histogram,
+    val storedValueDepth: Histogram,
+)
+
+// Distribution of integer values: how many times each value occurred.
+@Serializable
+class Histogram(
+    val count: Int,
+    val sum: Long,
+    val max: Int,
+    val values: Map<Int, Int>,
 )

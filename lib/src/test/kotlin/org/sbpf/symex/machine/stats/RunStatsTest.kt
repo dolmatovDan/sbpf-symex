@@ -14,10 +14,10 @@ import org.sbpf.symex.machine.check
 import org.sbpf.symex.machine.function
 import org.sbpf.symex.machine.imm
 import org.sbpf.symex.machine.load
-import org.sbpf.symex.machine.module
-import org.sbpf.symex.machine.reg
 import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.memory.IxMode
+import org.sbpf.symex.machine.module
+import org.sbpf.symex.machine.reg
 import org.sbpf.symex.result.RunStats
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,18 +69,19 @@ class RunStatsTest {
         }
     }
 
+    // A symbolic loop: loopLimit + 1 paths. The branch on r3 = 0..loopLimit forks with both sides feasible, so each
+    // of those steps splits a state off with one SMT check; the initial state adds one more check and query.
     @Test
-    fun symbolicLoop() {
+    fun symbolicLoopForksWithSmt() {
         val stats = measure(symbolicLoop, input = InputSpec(ByteArray(32), IxMode.Symbolic(1)))
-        assertEquals(mapOf("Exited" to loopLimit + 1), stats.machine.paths)
-        assertTrue(stats.machine.steps > 0uL)
-        // Every symbolic iteration forks with an SMT check; a step's checks are at least one per such step.
-        assertTrue(stats.machine.forks.withSmtCheck >= 1, "forks with an SMT check")
-        assertTrue(stats.machine.forks.withSmtCheck <= stats.smt.count)
-        assertTrue(stats.machine.forks.forkedStates >= loopLimit)
-        assertTrue(stats.queries.count > 0 && stats.smt.count > 0)
-        assertEquals(stats.queries.count, stats.queries.results.values.sum())
-        assertEquals(stats.smt.count, stats.smt.results.values.sum())
+        val forks = loopLimit + 1
+        assertEquals(mapOf("Exited" to forks), stats.machine.paths)
+        assertEquals(forks, stats.machine.forks.total)
+        assertEquals(forks, stats.machine.forks.forkedStates)
+        assertEquals(forks, stats.machine.forks.stepsWithSmtCheck)
+        assertEquals(forks + 1, stats.queries.count)
+        assertEquals(0, stats.queries.trivial)
+        assertEquals(forks + 1, stats.smt.count)
         // The run includes the initial state, whose constraints are the first query.
         assertTrue(stats.queries.nanos in 1..stats.machine.runNanos, "query time within the run")
         assertTrue(stats.smt.nanos <= stats.queries.nanos, "SMT time within the query time")
@@ -95,7 +96,7 @@ class RunStatsTest {
         // check and branch: two forks, one query each, none split the state.
         assertEquals(2, stats.machine.forks.total)
         assertEquals(0, stats.machine.forks.forkedStates)
-        assertEquals(0, stats.machine.forks.withSmtCheck)
+        assertEquals(0, stats.machine.forks.stepsWithSmtCheck)
         assertEquals(3, stats.queries.count)
         assertEquals(2, stats.queries.trivial)
         assertEquals(1, stats.smt.count)

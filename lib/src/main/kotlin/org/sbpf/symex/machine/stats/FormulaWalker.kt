@@ -1,0 +1,107 @@
+package org.sbpf.symex.machine.stats
+
+import io.ksmt.expr.KApp
+import io.ksmt.expr.KExpr
+import org.sbpf.symex.result.Histogram
+import org.usvm.UCollectionReading
+import org.usvm.collection.array.UAllocatedArrayReading
+import org.usvm.collection.array.UInputArrayReading
+import java.util.Collections
+import java.util.IdentityHashMap
+import java.util.WeakHashMap
+
+// Shape of formulas: depth, size and the symbolic collection reads in them (memory-notes.md, 7.6).
+//
+// Terms are a DAG: KSMT interns them, so equal subterms are one object, and the size of a formula is the number of
+// its distinct nodes, not of a tree. Depth counts every node (bitvector operations, ite, boolean connectives).
+// A collection read is not a KApp: its address part (the index, and the array reference of an input array) is
+// walked like arguments, and its update log is measured separately, as the length of the log it carries into the
+// solver. Values inside the log are not walked.
+//
+// Depths are memoized for the whole run in a weak map: the usvm context collects unreachable terms
+// (AstManagementMode.GC), and a strong map would keep every term of the run alive. Values are numbers, so an entry
+// never keeps its own key.
+internal class FormulaWalker {
+    private val depths = WeakHashMap<KExpr<*>, Int>()
+    private val seenReadings: MutableSet<UCollectionReading<*, *, *>> = Collections.newSetFromMap(WeakHashMap())
+
+    // Terms whose depth was computed for the first time; a term collected and built anew counts again.
+    var uniqueTerms = 0L
+        private set
+
+    val uniqueReadingLog = HistogramBuilder()
+
+    // One formula or a set of them: the depth of the deepest, the distinct nodes, the reads among them.
+    class Shape(val depth: Int, val size: Int, val readings: List<UCollectionReading<*, *, *>>)
+
+    fun walk(roots: Iterable<KExpr<*>>): Shape {
+        // false: children are pushed, true: depth is known.
+        val state = IdentityHashMap<KExpr<*>, Boolean>()
+        val readings = mutableListOf<UCollectionReading<*, *, *>>()
+        var depth = 0
+        val stack = ArrayDeque<KExpr<*>>()
+        for (root in roots) {
+            stack.addLast(root)
+            while (stack.isNotEmpty()) {
+                val expr = stack.last()
+                when (state[expr]) {
+                    true -> stack.removeLast()
+                    false -> {
+                        stack.removeLast()
+                        finish(expr)
+                        state[expr] = true
+                        if (expr is UCollectionReading<*, *, *>) readings += expr
+                    }
+                    null -> {
+                        state[expr] = false
+                        for (child in children(expr)) {
+                            if (state[child] == null) stack.addLast(child)
+                        }
+                    }
+                }
+            }
+            depth = maxOf(depth, depths.getValue(root))
+        }
+        for (reading in readings) {
+            if (seenReadings.add(reading)) uniqueReadingLog.add(logLength(reading))
+        }
+        return Shape(depth, state.size, readings)
+    }
+
+    fun depth(expr: KExpr<*>): Int = walk(listOf(expr)).depth
+
+    // Children are finished before their parent: the stack pops them first.
+    private fun finish(expr: KExpr<*>) {
+        if (expr in depths) return
+        val depth = 1 + (children(expr).maxOfOrNull { depths.getValue(it) } ?: 0)
+        depths[expr] = depth
+        uniqueTerms++
+    }
+
+    private fun children(expr: KExpr<*>): List<KExpr<*>> = when (expr) {
+        is KApp<*, *> -> expr.args
+        is UAllocatedArrayReading<*, *, *> -> listOf(expr.index)
+        is UInputArrayReading<*, *, *> -> listOf(expr.address, expr.index)
+        else -> emptyList()
+    }
+
+    companion object {
+        fun logLength(reading: UCollectionReading<*, *, *>): Int = reading.collection.updates.count()
+    }
+}
+
+class HistogramBuilder {
+    private val values = sortedMapOf<Int, Int>()
+    private var count = 0
+    private var sum = 0L
+    private var max = 0
+
+    fun add(value: Int) {
+        values.merge(value, 1, Int::plus)
+        count++
+        sum += value
+        max = maxOf(max, value)
+    }
+
+    fun build() = Histogram(count, sum, max, values.toMap())
+}

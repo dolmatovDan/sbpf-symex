@@ -31,6 +31,8 @@ class MeasuredSolver<Type>(
     decoder,
     timeout,
 ) {
-    override fun check(query: UPathConstraints<Type>): USolverResult<UModelBase<Type>> =
-        stats.query(trivial = query.isFalse) { super.check(query) }
+    override fun check(query: UPathConstraints<Type>): USolverResult<UModelBase<Type>> {
+        stats.onQuery(query)
+        return stats.query(trivial = query.isFalse) { super.check(query) }
+    }
 }

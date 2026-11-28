@@ -1,10 +1,12 @@
 package org.sbpf.symex.machine.stats
 
+import org.sbpf.symex.machine.REGISTER_COUNT
 import org.sbpf.symex.machine.SbpfResult
 import org.sbpf.symex.machine.SbpfState
 import org.usvm.statistics.UMachineObserver
 
-// Paths by outcome and forks per step. Steps and the total time are taken elsewhere (StepsStatistics, SbpfMachine).
+// Paths by outcome, forks per step, the final registers of each path (for StatsMode.Full). Steps and the total time
+// are taken elsewhere (StepsStatistics, SbpfMachine).
 // Paths cut by LoopLimiterPs are dropped without onStateTerminated, so they are not counted.
 class StatsObserver(private val stats: SbpfStats) : UMachineObserver<SbpfState> {
     override fun onStatePeeked(state: SbpfState) = stats.onStepStarted()
@@ -21,5 +23,8 @@ class StatsObserver(private val stats: SbpfStats) : UMachineObserver<SbpfState> 
             else -> "Unfinished"
         }
         stats.onPathFinished(outcome)
+        if (stateReachable) {
+            stats.onFinalRegisters(List(REGISTER_COUNT) { state.memory.stack.readRegister(it, state.ctx.bv64Sort) })
+        }
     }
 }

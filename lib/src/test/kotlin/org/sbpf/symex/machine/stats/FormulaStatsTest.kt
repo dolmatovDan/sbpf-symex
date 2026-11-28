@@ -1,0 +1,177 @@
+package org.sbpf.symex.machine.stats
+
+import io.ksmt.expr.KExpr
+import io.ksmt.sort.KBv64Sort
+import org.sbpf.symex.ir.BinOp
+import org.sbpf.symex.ir.CmpOp
+import org.sbpf.symex.ir.Exit
+import org.sbpf.symex.ir.Expr
+import org.sbpf.symex.ir.Stmt
+import org.sbpf.symex.ir.Width
+import org.sbpf.symex.machine.SbpfComponents
+import org.sbpf.symex.machine.SbpfContext
+import org.sbpf.symex.machine.SbpfMachine
+import org.sbpf.symex.machine.assign
+import org.sbpf.symex.machine.bin
+import org.sbpf.symex.machine.block
+import org.sbpf.symex.machine.function
+import org.sbpf.symex.machine.imm
+import org.sbpf.symex.machine.load
+import org.sbpf.symex.machine.memory.InputSpec
+import org.sbpf.symex.machine.memory.IxMode
+import org.sbpf.symex.machine.module
+import org.sbpf.symex.machine.reg
+import org.sbpf.symex.machine.store
+import org.sbpf.symex.result.FormulaStats
+import org.sbpf.symex.result.RunStats
+import org.usvm.UMachineOptions
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+// The formula walk: depth and size on hand-built terms, and what the machine reports with StatsMode.Full.
+class FormulaStatsTest {
+    private fun <T> withContext(block: SbpfContext.() -> T): T =
+        SbpfContext(SbpfComponents(UMachineOptions())).use { it.block() }
+
+    private fun SbpfContext.symbol(i: Int): KExpr<KBv64Sort> = mkConst("y$i", bv64Sort)
+
+    // add(…add(add(y0, y1), y2)…, yN): every add is one level deeper than its left argument.
+    @Test
+    fun depthOfChain() = withContext {
+        var expr = mkBvAddExpr(symbol(0), symbol(1))
+        repeat(9) { expr = mkBvAddExpr(expr, symbol(it + 2)) }
+        val shape = FormulaWalker().walk(listOf(expr))
+        assertEquals(11, shape.depth)
+        // 10 adds and 11 symbols.
+        assertEquals(21, shape.size)
+    }
+
+    // e_{k+1} = e_k * e_k: a tree of 2^k leaves, a DAG of k + 1 nodes.
+    @Test
+    fun sharedSubtermsCountOnce() = withContext {
+        var expr = symbol(0)
+        repeat(30) { expr = mkBvMulExpr(expr, expr) }
+        val walker = FormulaWalker()
+        val shape = walker.walk(listOf(expr))
+        assertEquals(31, shape.size)
+        assertEquals(31, shape.depth)
+        assertEquals(31L, walker.uniqueTerms)
+        // Walking the same term again adds no unique terms.
+        walker.walk(listOf(expr))
+        assertEquals(31L, walker.uniqueTerms)
+    }
+
+    // The walk keeps its own stack: a deep term does not overflow the JVM one.
+    @Test
+    fun deepTermDoesNotOverflow() = withContext {
+        var expr = symbol(0)
+        repeat(10_000) { expr = mkBvAddExpr(expr, symbol(it + 1)) }
+        assertEquals(10_001, FormulaWalker().depth(expr))
+    }
+
+    private val ix8 = InputSpec(ByteArray(32), IxMode.Symbolic(8))
+
+    // The statements in one block; a branch exit leads to one of two returns.
+    private fun program(vararg statements: Stmt, exit: (Int) -> Exit = { Exit.Return(it) }) = module(
+        function(
+            "entrypoint",
+            block(0, *statements, exit = exit(statements.size)),
+            block(1000, exit = Exit.Return(1000)),
+            block(1001, exit = Exit.Return(1001)),
+        ),
+    )
+
+    private fun measure(vararg statements: Stmt, exit: (Int) -> Exit = { Exit.Return(it) }): RunStats =
+        SbpfMachine(program(*statements, exit = exit), input = ix8, statsMode = StatsMode.Full).use { machine ->
+            machine.analyze()
+            assertNotNull(machine.stats())
+        }
+
+    private val RunStats.f: FormulaStats get() = assertNotNull(formulas)
+
+    // r10 - 0x200 + r3, r3 the symbolic first byte: a symbolic stack address.
+    private val stackAt = bin(BinOp.Add, bin(BinOp.Add, reg(10), imm((-0x200L).toULong())), reg(3))
+
+    // ldxb r3, [r2]; r4 = r3 ^ (r3 >> 1), k times; stxdw [r10-8], ldxb [r1 + r4] read into r5: the depth of the
+    // address of a symbolic load is part of the loaded value.
+    private fun loadDepth(k: Int): Int {
+        val address = (0 until k).fold(reg(3) as Expr) { e, _ -> bin(BinOp.Xor, e, bin(BinOp.Lshr, e, imm(1uL))) }
+        val stats = measure(
+            load(0, 3, Width.W8, reg(2)),
+            load(1, 5, Width.W8, bin(BinOp.Add, reg(1), bin(BinOp.And, address, imm(0xffuL)))),
+            store(2, Width.W64, bin(BinOp.Add, reg(10), imm((-8L).toULong())), reg(5)),
+        )
+        return stats.f.storedValueDepth.max
+    }
+
+    @Test
+    fun symbolicLoadCarriesAddressDepth() {
+        assertTrue(loadDepth(4) >= loadDepth(1) + 3, "deeper address, deeper value")
+    }
+
+    // N stores by symbolic addresses, then a symbolic load whose value is branched on: the read that reaches the
+    // solver carries the N stores in its log, on top of what the initial state wrote.
+    private fun logAfterStores(n: Int): Int {
+        // Distinct addresses: usvm drops an earlier write to a key equal to the new one.
+        val stores = List(n) {
+            store(1 + it, Width.W8, bin(BinOp.Add, stackAt, imm(it.toULong())), imm(it.toULong(), Width.W8))
+        }
+        val loadAt = bin(BinOp.Add, bin(BinOp.Add, reg(10), imm((-0x100L).toULong())), reg(3))
+        val stats = measure(
+            load(0, 3, Width.W8, reg(2)),
+            *stores.toTypedArray(),
+            load(1 + n, 5, Width.W8, loadAt),
+            exit = { Exit.Branch(it, Expr.Cmp(CmpOp.Eq, reg(5), imm(0uL)), 1000, 1001) },
+        )
+        return stats.f.readingLog.max
+    }
+
+    @Test
+    fun readingLogGrowsWithStores() {
+        val base = logAfterStores(0)
+        assertEquals(base + 8, logAfterStores(8))
+        assertEquals(base + 64, logAfterStores(64))
+    }
+
+    // Loads by constant addresses resolve through the log without the solver: the only read in the queries is the
+    // input byte, with an empty log.
+    @Test
+    fun constantReadsStayOutOfQueries() {
+        val slot = bin(BinOp.Add, reg(10), imm((-8L).toULong()))
+        val stats = measure(
+            load(0, 3, Width.W8, reg(2)),
+            store(1, Width.W64, slot, reg(3)),
+            load(2, 4, Width.W64, slot),
+            exit = { Exit.Branch(it, Expr.Cmp(CmpOp.Eq, reg(4), imm(0uL)), 1000, 1001) },
+        )
+        assertEquals(1, stats.f.queryReadings.max)
+        assertEquals(0, stats.f.readingLog.max)
+    }
+
+    // ldxdw r3, [r2]; stxdw [r10-8], r3; ldxdw r4, [r10-8]: mergedExtract folds the bytes back, so r4 is as deep as
+    // r3 rather than a concat of extracts.
+    @Test
+    fun storeLoadRoundTripKeepsDepth() {
+        val slot = bin(BinOp.Add, reg(10), imm((-8L).toULong()))
+        val ir = program(load(0, 3, Width.W64, reg(2)), store(1, Width.W64, slot, reg(3)), load(2, 4, Width.W64, slot))
+        SbpfMachine(ir, input = ix8).use { machine ->
+            val state = machine.analyze().single()
+            val walker = FormulaWalker()
+            val depth = { i: Int -> walker.depth(state.memory.stack.readRegister(i, state.ctx.bv64Sort)) }
+            assertEquals(depth(3), depth(4))
+        }
+    }
+
+    // With Full, the walk of the bounds query of a symbolic access is nested in the access and reported apart.
+    @Test
+    fun walkTimeIsSeparateFromMemory() {
+        val stats = measure(load(0, 3, Width.W8, reg(2)), load(1, 5, Width.W8, bin(BinOp.Add, reg(1), reg(3))))
+        with(stats.memory) {
+            assertTrue(walkNanos > 0, "the bounds query is walked inside the access")
+            assertTrue(solverNanos + walkNanos <= nanos)
+        }
+        assertTrue(stats.memory.walkNanos <= stats.f.walkNanos)
+    }
+}
