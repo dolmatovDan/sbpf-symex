@@ -5,8 +5,8 @@ import org.sbpf.symex.machine.SbpfState
 import org.sbpf.symex.machine.registerExprs
 import org.usvm.statistics.UMachineObserver
 
-// Paths by outcome, forks per step, the final registers of each path (for StatsMode.Full). Steps and the total time
-// are taken elsewhere (StepsStatistics, SbpfMachine).
+// Paths by outcome, forks per step, the final registers of each reachable path (for StatsMode.Full). Steps and the
+// total time are taken elsewhere (StepsStatistics, SbpfMachine).
 // Paths cut by LoopLimiterPs are dropped without onStateTerminated, so they are not counted.
 class StatsObserver(private val stats: SbpfStats) : UMachineObserver<SbpfState> {
     override fun onStatePeeked(state: SbpfState) = stats.onStepStarted()

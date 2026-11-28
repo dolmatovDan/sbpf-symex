@@ -14,7 +14,8 @@ import kotlin.time.Duration
 
 // USolverBase that reports every query to stats: the whole query here, each SMT check inside it through usvm's
 // observeSolverQueries (as TsComponents does). Every solver call of the machine goes through the context's single
-// solver, so forks and the initial state are both counted.
+// solver, so forks and the initial state are both counted. checkWithSoftConstraints is final in USolverBase and
+// bypasses this check: its SMT checks are counted, the query is not. The machine does not call it.
 class MeasuredSolver<Type>(
     ctx: UContext<*>,
     smtSolver: KSolver<*>,

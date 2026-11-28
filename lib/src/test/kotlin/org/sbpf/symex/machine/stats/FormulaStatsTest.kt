@@ -6,6 +6,7 @@ import org.sbpf.symex.ir.BinOp
 import org.sbpf.symex.ir.CmpOp
 import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Expr
+import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.Stmt
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.REGISTER_COUNT
@@ -14,15 +15,16 @@ import org.sbpf.symex.machine.SbpfContext
 import org.sbpf.symex.machine.SbpfMachine
 import org.sbpf.symex.machine.assign
 import org.sbpf.symex.machine.bin
-import org.sbpf.symex.machine.block
-import org.sbpf.symex.machine.function
+import org.sbpf.symex.machine.branchOnZero
+import org.sbpf.symex.machine.branchingProgram
+import org.sbpf.symex.machine.check
 import org.sbpf.symex.machine.imm
 import org.sbpf.symex.machine.load
 import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.memory.IxMode
-import org.sbpf.symex.machine.module
 import org.sbpf.symex.machine.reg
 import org.sbpf.symex.machine.store
+import org.sbpf.symex.machine.storesThenSymbolicLoad
 import org.sbpf.symex.result.FormulaStats
 import org.sbpf.symex.result.RunStats
 import org.usvm.UMachineOptions
@@ -74,26 +76,16 @@ class FormulaStatsTest {
 
     private val ix8 = InputSpec(ByteArray(32), IxMode.Symbolic(8))
 
-    // The statements in one block; a branch exit leads to one of two returns.
-    private fun program(vararg statements: Stmt, exit: (Int) -> Exit = { Exit.Return(it) }) = module(
-        function(
-            "entrypoint",
-            block(0, *statements, exit = exit(statements.size)),
-            block(1000, exit = Exit.Return(1000)),
-            block(1001, exit = Exit.Return(1001)),
-        ),
-    )
-
-    private fun measure(vararg statements: Stmt, exit: (Int) -> Exit = { Exit.Return(it) }): RunStats =
-        SbpfMachine(program(*statements, exit = exit), input = ix8, statsMode = StatsMode.Full).use { machine ->
+    private fun measure(ir: IrModule): RunStats =
+        SbpfMachine(ir, input = ix8, statsMode = StatsMode.Full).use { machine ->
             machine.analyze()
             assertNotNull(machine.stats())
         }
 
-    private val RunStats.f: FormulaStats get() = assertNotNull(formulas)
+    private fun measure(vararg statements: Stmt, exit: (Int) -> Exit = { Exit.Return(it) }): RunStats =
+        measure(branchingProgram(*statements, exit = exit))
 
-    // r10 - 0x200 + r3, r3 the symbolic first byte: a symbolic stack address.
-    private val stackAt = bin(BinOp.Add, bin(BinOp.Add, reg(10), imm((-0x200L).toULong())), reg(3))
+    private val RunStats.f: FormulaStats get() = assertNotNull(formulas)
 
     // ldxb r3, [r2]; ldxb r5, [r1 + (f^k(r3) & 0xff)] with f(e) = e ^ (e >> 1); stxdw [r10-8], r5: the depth of the
     // address of a symbolic load is part of the loaded value.
@@ -124,7 +116,7 @@ class FormulaStatsTest {
             load(0, 3, Width.W8, reg(2)),
             assign(1, 4, reg(3)),
             *steps.toTypedArray(),
-            exit = { Exit.Branch(it, Expr.Cmp(CmpOp.Eq, reg(4), imm(0uL)), 1000, 1001) },
+            exit = branchOnZero(4),
         )
         assertEquals(mapOf("Exited" to 2), stats.machine.paths)
         with(stats.f) {
@@ -139,22 +131,9 @@ class FormulaStatsTest {
         }
     }
 
-    // N stores by symbolic addresses, then a symbolic load whose value is branched on: the read that reaches the
-    // solver carries the N stores in its log, on top of what the initial state wrote.
-    private fun logAfterStores(n: Int): Int {
-        // Distinct addresses: usvm drops an earlier write to a key equal to the new one.
-        val stores = List(n) {
-            store(1 + it, Width.W8, bin(BinOp.Add, stackAt, imm(it.toULong())), imm(it.toULong(), Width.W8))
-        }
-        val loadAt = bin(BinOp.Add, bin(BinOp.Add, reg(10), imm((-0x100L).toULong())), reg(3))
-        val stats = measure(
-            load(0, 3, Width.W8, reg(2)),
-            *stores.toTypedArray(),
-            load(1 + n, 5, Width.W8, loadAt),
-            exit = { Exit.Branch(it, Expr.Cmp(CmpOp.Eq, reg(5), imm(0uL)), 1000, 1001) },
-        )
-        return stats.f.readingLog.max
-    }
+    // storesThenSymbolicLoad: the read that reaches the solver carries the N stores in its log, on top of what the
+    // initial state wrote.
+    private fun logAfterStores(n: Int): Int = measure(storesThenSymbolicLoad(n)).f.readingLog.max
 
     @Test
     fun readingLogGrowsWithStores() {
@@ -172,7 +151,7 @@ class FormulaStatsTest {
             load(0, 3, Width.W8, reg(2)),
             store(1, Width.W64, slot, reg(3)),
             load(2, 4, Width.W64, slot),
-            exit = { Exit.Branch(it, Expr.Cmp(CmpOp.Eq, reg(4), imm(0uL)), 1000, 1001) },
+            exit = branchOnZero(4),
         )
         assertEquals(1, stats.f.queryReadings.max)
         assertEquals(0, stats.f.readingLog.max)
@@ -183,13 +162,52 @@ class FormulaStatsTest {
     @Test
     fun storeLoadRoundTripKeepsDepth() {
         val slot = bin(BinOp.Add, reg(10), imm((-8L).toULong()))
-        val ir = program(load(0, 3, Width.W64, reg(2)), store(1, Width.W64, slot, reg(3)), load(2, 4, Width.W64, slot))
+        val ir = branchingProgram(
+            load(0, 3, Width.W64, reg(2)),
+            store(1, Width.W64, slot, reg(3)),
+            load(2, 4, Width.W64, slot),
+        )
         SbpfMachine(ir, input = ix8).use { machine ->
             val state = machine.analyze().single()
             val walker = FormulaWalker()
             val depth = { i: Int -> walker.depth(state.memory.stack.readRegister(i, state.ctx.bv64Sort)) }
             assertEquals(depth(3), depth(4))
         }
+    }
+
+    // Forks on constant conditions make trivial queries (already false), which never reach the SMT solver: only the
+    // initial query is walked.
+    @Test
+    fun trivialQueriesAreNotWalked() {
+        val stats = measure(
+            assign(0, 1, imm(5uL)),
+            check(1, Expr.Cmp(CmpOp.Ne, reg(1), imm(0uL))),
+            exit = branchOnZero(1),
+        )
+        assertEquals(3, stats.queries.count)
+        assertEquals(2, stats.queries.trivial)
+        assertEquals(1, stats.f.queryAssertions.count)
+    }
+
+    // ldxb r3, [r2]; ldxb r5, [r1 + r3]; stxdw [r10-8], r5: the read behind r5 is stored, never branched on, so it
+    // does not reach the solver; the only solver read is the input byte in the bounds query of the second load.
+    @Test
+    fun onlyQueryReadsAreSolverReads() {
+        val stats = measure(
+            load(0, 3, Width.W8, reg(2)),
+            load(1, 5, Width.W8, bin(BinOp.Add, reg(1), reg(3))),
+            store(2, Width.W64, bin(BinOp.Add, reg(10), imm((-8L).toULong())), reg(5)),
+        )
+        assertEquals(1, stats.f.uniqueReadingLog.count)
+        assertEquals(1, stats.f.storedValueDepth.count)
+    }
+
+    // A store to an unmapped address ends in an AccessViolation and stores nothing: no stored value is counted.
+    @Test
+    fun failedStoreIsNotCounted() {
+        val stats = measure(store(0, Width.W64, imm(0uL), reg(1)))
+        assertEquals(mapOf("AccessViolation" to 1), stats.machine.paths)
+        assertEquals(0, stats.f.storedValueDepth.count)
     }
 
     // With Full, the walk of the bounds query of a symbolic access is nested in the access and reported apart.

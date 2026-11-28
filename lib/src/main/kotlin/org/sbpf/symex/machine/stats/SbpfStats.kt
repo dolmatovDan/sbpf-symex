@@ -38,7 +38,7 @@ class SbpfStats(val mode: StatsMode) {
     private val smtResults = sortedMapOf<String, Int>()
     private var smtNanos = 0L
 
-    // Memory accesses (SbpfInterpreter.memoryAccess), the time of the queries nested in them.
+    // Memory accesses (SbpfInterpreter.memoryAccess) and the query and walk times nested in them.
     private var constLoads = 0
     private var symbolicLoads = 0
     private var constStores = 0
@@ -102,8 +102,10 @@ class SbpfStats(val mode: StatsMode) {
     internal val walkNanosSoFar: Long get() = walkNanos
 
     // The constraints of a query, walked before it is measured, so the query time does not include the walk.
+    // A trivial query (already false) is not walked: it never reaches the SMT solver.
     fun onQuery(query: UPathConstraints<*>) {
         val walker = walker ?: return
+        if (query.isFalse) return
         walked {
             val assertions = query.constraintSequence().toList()
             val shape = walker.walk(assertions)

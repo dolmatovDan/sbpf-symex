@@ -104,16 +104,23 @@ class SbpfInterpreter(
     private fun visitStore(scope: SbpfStepScope, stmt: Stmt.Store) {
         val (addr, value) = scope.calcOnState { address(stmt.addr, stmt.pc) to translator().bv(stmt.value) }
         require(value.bits == stmt.width.bits) { "pc ${stmt.pc}: store of ${value.bits} bits as ${stmt.width}" }
-        stats.onStoredValue(value)
         val next = graph.successors(stmt).single()
         memoryAccess(
             scope,
             addr,
             stmt.width,
             store = true,
-            onConst = { constAddr -> storeConst(constAddr, value).also { if (it) newStep(next) } },
+            onConst = { constAddr ->
+                storeConst(constAddr, value).also {
+                    if (it) {
+                        stats.onStoredValue(value)
+                        newStep(next)
+                    }
+                }
+            },
             onSymbolic = {
                 storeSymbolic(addr, value)
+                stats.onStoredValue(value)
                 newStep(next)
             },
         )

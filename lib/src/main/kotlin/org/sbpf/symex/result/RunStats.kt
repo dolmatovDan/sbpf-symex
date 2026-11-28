@@ -28,7 +28,8 @@ class MachineStats(
 
 @Serializable
 class ForkStats(
-    // scope.fork calls, including those on a constant condition.
+    // Solver queries made by steps. Each scope.fork makes exactly one, including on a constant condition, while
+    // useSolverForForks is on and a state has a single model, as in this machine: so this is the number of forks.
     val total: Int,
     // States split off by forks.
     val forkedStates: Int,
@@ -76,12 +77,12 @@ class MemoryStats(
 // update log it carries there.
 @Serializable
 class FormulaStats(
-    // Time of the walks themselves; the query and memory times do not include it.
+    // Time of the walks themselves. Query times do not include it; memory times do (MemoryStats.walkNanos).
     val walkNanos: Long,
     // Distinct terms walked in the run.
     val uniqueTerms: Long,
-    // Per solver query (path constraints before translation): assertions, depth, size, reads, and the log of each
-    // read. A query repeats the constraints of the path, so these count them again on every fork.
+    // Per non-trivial solver query (path constraints before translation): assertions, depth, size, reads, and the
+    // log of each read. A query repeats the constraints of the path, so these count them again on every fork.
     val queryAssertions: Histogram,
     val queryDepth: Histogram,
     val querySize: Histogram,
@@ -89,7 +90,8 @@ class FormulaStats(
     val readingLog: Histogram,
     // The log of each distinct read, once per run.
     val uniqueReadingLog: Histogram,
-    // r0–r10 of every reachable finished path, and every value stored to memory.
+    // r0–r10 of every reachable finished path, and every value stored to memory (stores that end in an
+    // AccessViolation store nothing and are not counted).
     val registerDepth: Histogram,
     val storedValueDepth: Histogram,
 )

@@ -4,6 +4,7 @@ import io.ksmt.expr.KApp
 import io.ksmt.expr.KExpr
 import org.sbpf.symex.result.Histogram
 import org.usvm.UCollectionReading
+import org.usvm.UIsExpr
 import org.usvm.collection.array.UAllocatedArrayReading
 import org.usvm.collection.array.UInputArrayReading
 import java.util.Collections
@@ -19,7 +20,8 @@ import java.util.WeakHashMap
 // solver. Values inside the log are not walked.
 //
 // Every walk visits all distinct nodes of its formulas: the size and the reads of a query need them, so a query is
-// walked whole even when it repeats the constraints of an earlier one. Only depths and unique terms carry over.
+// walked whole even when it repeats the constraints of an earlier one. Only depths, unique terms and the reads seen
+// so far carry over.
 // Depths are memoized for the whole run in a weak map: the usvm context collects unreachable terms
 // (AstManagementMode.GC), and a strong map would keep every term of the run alive. Values are numbers, so an entry
 // never keeps its own key.
@@ -36,7 +38,8 @@ internal class FormulaWalker {
     // One formula or a set of them: the depth of the deepest, the distinct nodes, the reads among them.
     class Shape(val depth: Int, val size: Int, val readings: List<UCollectionReading<*, *, *>>)
 
-    fun walk(roots: Iterable<KExpr<*>>): Shape {
+    // queryReads: the roots are a solver query, so their reads reach the solver and enter uniqueReadingLog.
+    fun walk(roots: Iterable<KExpr<*>>, queryReads: Boolean = true): Shape {
         // false: children are pushed, true: depth is known.
         val state = IdentityHashMap<KExpr<*>, Boolean>()
         val readings = mutableListOf<UCollectionReading<*, *, *>>()
@@ -64,13 +67,16 @@ internal class FormulaWalker {
             }
             depth = maxOf(depth, depths.getValue(root))
         }
-        for (reading in readings) {
-            if (seenReadings.add(reading)) uniqueReadingLog.add(logLength(reading))
+        if (queryReads) {
+            for (reading in readings) {
+                if (seenReadings.add(reading)) uniqueReadingLog.add(logLength(reading))
+            }
         }
         return Shape(depth, state.size, readings)
     }
 
-    fun depth(expr: KExpr<*>): Int = walk(listOf(expr)).depth
+    // Depth of a value that is not a query (a register, a stored value): its reads are not solver reads.
+    fun depth(expr: KExpr<*>): Int = walk(listOf(expr), queryReads = false).depth
 
     // Children are finished before their parent: the stack pops them first.
     private fun finish(expr: KExpr<*>) {
@@ -84,6 +90,9 @@ internal class FormulaWalker {
         is KApp<*, *> -> expr.args
         is UAllocatedArrayReading<*, *, *> -> listOf(expr.index)
         is UInputArrayReading<*, *, *> -> listOf(expr.address, expr.index)
+        // Type constraints of usvm (input0 and the array references in every query).
+        is UIsExpr<*> -> listOf(expr.ref)
+        // Other collection reads (fields, lengths, maps) and symbols: the memory model does not create them.
         else -> emptyList()
     }
 

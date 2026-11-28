@@ -1,6 +1,5 @@
 package org.sbpf.symex.machine.stats
 
-import org.sbpf.symex.ir.BinOp
 import org.sbpf.symex.ir.CmpOp
 import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Expr
@@ -8,9 +7,9 @@ import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.SbpfMachine
 import org.sbpf.symex.machine.assign
-import org.sbpf.symex.machine.bin
 import org.sbpf.symex.machine.block
 import org.sbpf.symex.machine.check
+import org.sbpf.symex.machine.countTo
 import org.sbpf.symex.machine.function
 import org.sbpf.symex.machine.imm
 import org.sbpf.symex.machine.load
@@ -31,15 +30,7 @@ class RunStatsTest {
     private val loopLimit = 3
 
     // r1 = ix[0]; r3 = 0; while (r3 < r1) r3++: a loop with a symbolic bound, cut at loopLimit iterations.
-    private val symbolicLoop = module(
-        function(
-            "entrypoint",
-            block(0, load(0, 1, Width.W8, reg(2)), assign(1, 3, imm(0uL)), exit = Exit.Next(2)),
-            block(2, exit = Exit.Branch(2, Expr.Cmp(CmpOp.Ult, reg(3), reg(1)), 3, 4)),
-            block(3, assign(3, 3, bin(BinOp.Add, reg(3), imm(1uL))), exit = Exit.Next(2, pc = 4)),
-            block(4, exit = Exit.Return(5)),
-        ),
-    )
+    private val symbolicLoop = countTo(load(0, 1, Width.W8, reg(2)))
 
     // r1 = 5; check r1 != 0; if (r1 < 10) r2 = 1 else r2 = 2: every condition is a constant.
     private val concreteProgram = module(
