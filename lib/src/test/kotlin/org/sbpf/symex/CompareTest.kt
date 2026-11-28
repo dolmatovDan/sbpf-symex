@@ -21,7 +21,8 @@ class CompareTest {
         status: PathStatus = PathStatus.Success,
         error: String? = null,
         trace: List<List<ULong>> = this.trace,
-    ) = PathResult(status, error, detail = null, registers, trace)
+        accounts: List<AccountResult> = emptyList(),
+    ) = PathResult(status, error, detail = null, registers, trace, accounts)
 
     @Test
     fun same() = compareWithRunner(listOf(path()), outcome)
@@ -73,10 +74,8 @@ class CompareTest {
             trace = trace,
             accounts = listOf(OutcomeAccount(key, owner, 10uL, "0102", executable = false)),
         )
-        fun machine(lamports: ULong, data: ByteArray) = PathResult(
-            PathStatus.Success, null, null, registers, trace,
-            listOf(AccountResult(decodeBase58(key), ByteArray(32), lamports, data, executable = false)),
-        )
+        fun machine(lamports: ULong, data: ByteArray) =
+            path(accounts = listOf(AccountResult(decodeBase58(key), ByteArray(32), lamports, data, executable = false)))
         compareWithRunner(listOf(machine(10uL, byteArrayOf(1, 2))), runner)
         fun mismatch(path: PathResult) = assertFailsWith<AssertionError> { compareWithRunner(listOf(path), runner) }
         val lamports = mismatch(machine(11uL, byteArrayOf(1, 2)))

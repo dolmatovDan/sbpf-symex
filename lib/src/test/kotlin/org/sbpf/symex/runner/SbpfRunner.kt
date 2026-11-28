@@ -1,6 +1,7 @@
 package org.sbpf.symex.runner
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
@@ -39,10 +40,15 @@ class SbpfRunner(sbpfIr: Path) {
     fun lift(program: Path): IrModule =
         parseIr(execute("lift", program.toString()), Json(IrJson) { ignoreUnknownKeys = false })
 
-    fun run(example: Path, version: Int): Outcome = withTempDir { dir ->
+    // overrides replace fields of the example (e.g. instruction_data), so that a test can vary one example.
+    fun run(
+        example: Path,
+        version: Int,
+        overrides: Map<String, JsonElement> = emptyMap(),
+    ): Outcome = withTempDir { dir ->
         // Paths in an example are relative to its file, but the copy lives in another directory.
         val program = JsonPrimitive(programOf(example, version).toString())
-        val copy = JsonObject(readExample(example) + ("program" to program))
+        val copy = JsonObject(readExample(example) + overrides + ("program" to program))
         val file = dir.resolve(example.fileName).apply { writeText(copy.toString()) }
         OutcomeJson.decodeFromString<Outcome>(execute("run", file.toString(), "--registers", "--trace"))
     }
@@ -54,15 +60,14 @@ class SbpfRunner(sbpfIr: Path) {
     // The machine's input for the example: the program id, the instruction data and the accounts, all concrete, so the
     // symbolic run sees the same input region as the runner. A repeated key is a duplicate of its first entry, and the
     // flags of a key are ORed over its entries, as the runtime compiles the message (memory-notes.md, 3).
-    fun inputOf(example: Path): InputSpec {
-        val json = readExample(example)
+    fun inputOf(example: Path, overrides: Map<String, JsonElement> = emptyMap()): InputSpec {
+        val json = readExample(example) + overrides
         val programId = decodeBase58(json.getValue("program_id").jsonPrimitive.content)
         val ix = decodeHex(json.getValue("instruction_data").jsonPrimitive.content)
         val accounts = json["accounts"]?.jsonArray.orEmpty().map { it.jsonObject }
         val keys = accounts.map { it.getValue("key").jsonPrimitive.content }
         fun flag(account: JsonObject, name: String) = account[name]?.jsonPrimitive?.boolean ?: false
-        fun anyFlag(key: String, name: String) = accounts.filter { it.getValue("key").jsonPrimitive.content == key }
-            .any { flag(it, name) }
+        fun anyFlag(key: String, name: String) = accounts.indices.any { keys[it] == key && flag(accounts[it], name) }
         val entries = accounts.mapIndexed { index, account ->
             val key = keys[index]
             val first = keys.indexOf(key)
