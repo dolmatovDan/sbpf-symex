@@ -1,6 +1,8 @@
 package org.sbpf.symex.machine
 
 import io.ksmt.solver.yices.KYicesSolver
+import org.sbpf.symex.machine.stats.MeasuredSolver
+import org.sbpf.symex.machine.stats.SbpfStats
 import org.usvm.UBv32SizeExprProvider
 import org.usvm.UBv32Sort
 import org.usvm.UComponents
@@ -39,14 +41,22 @@ class SbpfTypeSystem(override val typeOperationsTimeout: Duration) : UTypeSystem
 }
 
 // The solver is Yices only: options.solverType is not read, and Z3 is not among the dependencies.
-class SbpfComponents(private val options: UMachineOptions) : UComponents<SbpfType, SbpfSizeSort> {
+// stats receives every solver query and SMT check of the run (nothing with SbpfStats.OFF).
+class SbpfComponents(
+    private val options: UMachineOptions,
+    private val stats: SbpfStats = SbpfStats.OFF,
+) : UComponents<SbpfType, SbpfSizeSort> {
     private val typeSystem = SbpfTypeSystem(options.typeOperationsTimeout)
 
     override val useSolverForForks: Boolean get() = options.useSolverForForks
 
     override fun <Context : UContext<SbpfSizeSort>> mkSolver(ctx: Context): USolverBase<SbpfType> {
         val (translator, decoder) = buildTranslatorAndLazyDecoder(ctx)
-        return USolverBase(ctx, KYicesSolver(ctx), UTypeSolver(typeSystem), translator, decoder, options.solverTimeout)
+        val typeSolver = UTypeSolver(typeSystem)
+        if (!stats.enabled) {
+            return USolverBase(ctx, KYicesSolver(ctx), typeSolver, translator, decoder, options.solverTimeout)
+        }
+        return MeasuredSolver(ctx, KYicesSolver(ctx), typeSolver, translator, decoder, options.solverTimeout, stats)
     }
 
     override fun mkTypeSystem(ctx: UContext<SbpfSizeSort>): UTypeSystem<SbpfType> = typeSystem

@@ -1,10 +1,5 @@
 package org.sbpf.symex.machine
 
-import org.sbpf.symex.ir.BinOp
-import org.sbpf.symex.ir.CmpOp
-import org.sbpf.symex.ir.Exit
-import org.sbpf.symex.ir.Expr
-import org.sbpf.symex.ir.Stmt
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.memory.BytesMode
 import org.sbpf.symex.machine.memory.InputSpec
@@ -16,17 +11,6 @@ import kotlin.test.assertTrue
 // The loop limiter: paths with more symbolic iterations than the limit are dropped, concrete loops run to the end.
 class LoopLimitTest {
     private fun options(limit: Int?) = SbpfMachine.defaultOptions.copy(loopIterationLimit = limit)
-
-    // r1 = bound; r3 = 0; while (r3 < r1) r3++. The bound comes from the first statement.
-    private fun countTo(bound: Stmt) = module(
-        function(
-            "entrypoint",
-            block(0, bound, assign(1, 3, imm(0uL)), exit = Exit.Next(2)),
-            block(2, exit = Exit.Branch(2, Expr.Cmp(CmpOp.Ult, reg(3), reg(1)), 3, 4)),
-            block(3, assign(3, 3, bin(BinOp.Add, reg(3), imm(1uL))), exit = Exit.Next(2, pc = 4)),
-            block(4, exit = Exit.Return(5)),
-        ),
-    )
 
     private val symbolicByte = InputSpec(ByteArray(32), BytesMode.Symbolic(1))
 

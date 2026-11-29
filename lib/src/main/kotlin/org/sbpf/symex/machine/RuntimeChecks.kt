@@ -84,7 +84,7 @@ private class AccountState(state: SbpfState, laid: InputLayout.AccountEntry, pro
             !owned -> SbpfResult.InstructionError("ExternalAccountDataModified")
             else -> SbpfResult.Unsupported("data_len of entry $entry changed: resizing data is not supported yet")
         }
-        scope.fork(sameLength, blockOnFalseState = { result = resize }) ?: return false
+        scope.check(sameLength) { result = resize } ?: return false
         // set_owner (instruction_accounts.rs:91-111): only the owner of a writable account with zeroed data.
         val sameOwner = mkEq(ownerAfter, ownerBefore)
         val ownerOk = if (owned && writable) mkOr(sameOwner, dataZero) else sameOwner
@@ -112,7 +112,12 @@ private class AccountState(state: SbpfState, laid: InputLayout.AccountEntry, pro
 }
 
 private fun SbpfStepScope.fork(ok: UBoolExpr, error: String): Unit? =
-    fork(ok, blockOnFalseState = { result = SbpfResult.InstructionError(error) })
+    check(ok) { result = SbpfResult.InstructionError(error) }
+
+// A fork whose breaking side ends the path; a condition that folded to true is no fork at all, so a rule that cannot
+// break (no accounts, nothing changed) costs no solver query.
+fun SbpfStepScope.check(ok: UBoolExpr, onBroken: SbpfState.() -> Unit): Unit? =
+    if (ok == ok.ctx.trueExpr) Unit else fork(ok, blockOnFalseState = onBroken)
 
 private fun SbpfContext.mkBvSortWide() = mkBvSort(128u)
 
