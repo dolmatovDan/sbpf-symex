@@ -13,8 +13,8 @@ import org.sbpf.symex.machine.countTo
 import org.sbpf.symex.machine.function
 import org.sbpf.symex.machine.imm
 import org.sbpf.symex.machine.load
+import org.sbpf.symex.machine.memory.BytesMode
 import org.sbpf.symex.machine.memory.InputSpec
-import org.sbpf.symex.machine.memory.IxMode
 import org.sbpf.symex.machine.module
 import org.sbpf.symex.machine.reg
 import org.sbpf.symex.result.RunStats
@@ -64,7 +64,7 @@ class RunStatsTest {
     // of those steps splits a state off with one SMT check; the initial state adds one more check and query.
     @Test
     fun symbolicLoopForksWithSmt() {
-        val stats = measure(symbolicLoop, input = InputSpec(ByteArray(32), IxMode.Symbolic(1)))
+        val stats = measure(symbolicLoop, input = InputSpec(ByteArray(32), BytesMode.Symbolic(1)))
         val forks = loopLimit + 1
         assertEquals(mapOf("Exited" to forks), stats.machine.paths)
         assertEquals(forks, stats.machine.forks.total)

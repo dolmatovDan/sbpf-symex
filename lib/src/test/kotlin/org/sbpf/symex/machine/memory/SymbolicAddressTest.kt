@@ -3,12 +3,11 @@ package org.sbpf.symex.machine.memory
 import io.ksmt.expr.KBitVec32Value
 import io.ksmt.expr.KBitVec64Value
 import org.sbpf.symex.ir.BinOp
-import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Expr
 import org.sbpf.symex.ir.ExtOp
 import org.sbpf.symex.ir.RoRegion
-import org.sbpf.symex.ir.Stmt
 import org.sbpf.symex.ir.Width
+import org.sbpf.symex.machine.PROGRAM_ID
 import org.sbpf.symex.machine.SbpfComponents
 import org.sbpf.symex.machine.SbpfContext
 import org.sbpf.symex.machine.SbpfMachine
@@ -17,11 +16,9 @@ import org.sbpf.symex.machine.SbpfState
 import org.sbpf.symex.machine.SbpfType
 import org.sbpf.symex.machine.assign
 import org.sbpf.symex.machine.bin
-import org.sbpf.symex.machine.block
-import org.sbpf.symex.machine.function
 import org.sbpf.symex.machine.imm
 import org.sbpf.symex.machine.load
-import org.sbpf.symex.machine.module
+import org.sbpf.symex.machine.program
 import org.sbpf.symex.machine.reg
 import org.sbpf.symex.machine.store
 import org.usvm.UBvSort
@@ -36,14 +33,7 @@ import kotlin.test.assertTrue
 // Loads and stores whose address depends on the (symbolic) instruction data: one fork on the bounds condition,
 // the access itself goes through the byte array with a symbolic key.
 class SymbolicAddressTest {
-    private val programId = ByteArray(32) { (it + 1).toByte() }
-
-    private fun symbolicIx(length: Int) = InputSpec(programId, IxMode.Symbolic(length))
-
-    private fun program(vararg statements: Stmt, rodata: ByteArray = ByteArray(0)) = module(
-        function("entrypoint", block(0, *statements, exit = Exit.Return(statements.size))),
-        rodata = rodata,
-    )
+    private fun symbolicIx(length: Int) = InputSpec(PROGRAM_ID, BytesMode.Symbolic(length))
 
     private fun SbpfState.register(index: Int): UExpr<UBvSort> = memory.stack.readRegister(index, ctx.bv64Sort)
 
@@ -56,7 +46,7 @@ class SymbolicAddressTest {
     @Test
     fun symbolicKeyMatchesKey() {
         val ctx = SbpfContext(SbpfComponents(UMachineOptions()))
-        val layout = MemoryLayout(0, RoRegion(MM_RODATA_V0_START, ByteArray(504)), 64uL)
+        val layout = MemoryLayout(0, RoRegion(MM_RODATA_V0_START, ByteArray(504)), symbolicIx(16))
         ctx.use {
             for (region in layout.regions) {
                 for (addr in listOf(region.start, region.end - 1uL)) {
@@ -80,9 +70,10 @@ class SymbolicAddressTest {
             val states = machine.analyze()
             assertEquals(2, states.size)
             val ok = states.single { it.result == SbpfResult.Exited }
-            val violation = states.single { it.result == SbpfResult.AccessViolation }
-            assertTrue(ok.value(3) < input.size.toULong(), "offset ${ok.value(3)} is inside the input")
-            assertTrue(violation.value(3) >= input.size.toULong(), "offset ${violation.value(3)} is past the input")
+            val violation = states.single { it.result is SbpfResult.AccessViolation }
+            val size = input.layout.size.toULong()
+            assertTrue(ok.value(3) < size, "offset ${ok.value(3)} is inside the input")
+            assertTrue(violation.value(3) >= size, "offset ${violation.value(3)} is past the input")
         }
     }
 
@@ -180,17 +171,17 @@ class SymbolicAddressTest {
         SbpfMachine(ir, input = input).use { machine ->
             val states = machine.analyze()
             val ok = states.single { it.result == SbpfResult.Exited }
-            val violation = states.single { it.result == SbpfResult.AccessViolation }
+            val violation = states.single { it.result is SbpfResult.AccessViolation }
             val ctx = ok.ctx
             val solver = ctx.solver<SbpfType>()
             fun feasible(state: SbpfState, offset: Int): Boolean = state.clone().let { copy ->
                 copy.pathConstraints += ctx.mkEq(copy.register(3), ctx.mkBv(offset.toLong(), 64u))
                 solver.check(copy.pathConstraints) is USatResult
             }
-            assertTrue(feasible(ok, input.size - 4), "the last whole word is readable")
-            assertTrue(!feasible(ok, input.size - 3), "a word crossing the end is not readable")
-            assertTrue(feasible(violation, input.size - 3), "the crossing word is an AccessViolation")
-            assertTrue(!feasible(violation, input.size - 4))
+            assertTrue(feasible(ok, input.layout.size - 4), "the last whole word is readable")
+            assertTrue(!feasible(ok, input.layout.size - 3), "a word crossing the end is not readable")
+            assertTrue(feasible(violation, input.layout.size - 3), "the crossing word is an AccessViolation")
+            assertTrue(!feasible(violation, input.layout.size - 4))
         }
     }
 
@@ -239,7 +230,7 @@ class SymbolicAddressTest {
             val states = machine.analyze()
             assertEquals(2, states.size)
             val ok = states.single { it.result == SbpfResult.Exited }
-            val violation = states.single { it.result == SbpfResult.AccessViolation }
+            val violation = states.single { it.result is SbpfResult.AccessViolation }
             assertEquals(1uL, ok.value(4))
             assertEquals(0uL, violation.value(4))
         }

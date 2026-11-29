@@ -70,8 +70,7 @@ class SbpfInterpreter(
             is Stmt.Store -> visitStore(scope, step)
             is Exit.Next -> scope.doWithState { newStep(graph.blockEntry(step.target)) }
             is Exit.Branch -> visitBranch(scope, step)
-            // There are no calls yet, so return is always from the entry point. The path is alive: it finished, it is not infeasible.
-            is Exit.Return -> scope.doWithState { result = SbpfResult.Exited }
+            is Exit.Return -> visitReturn(scope)
             // Like return, the path is alive: it ended with an error, and the error is a result.
             is Exit.Trap -> scope.doWithState { result = SbpfResult.Failed(step.error) }
             is Exit.Call, is Exit.Callx, is Exit.Syscall,
@@ -85,6 +84,7 @@ class SbpfInterpreter(
         val next = graph.successors(stmt).single()
         memoryAccess(
             scope,
+            stmt.pc,
             addr,
             stmt.width,
             store = false,
@@ -107,6 +107,7 @@ class SbpfInterpreter(
         val next = graph.successors(stmt).single()
         memoryAccess(
             scope,
+            stmt.pc,
             addr,
             stmt.width,
             store = true,
@@ -129,29 +130,74 @@ class SbpfInterpreter(
     // A failing access ends the path with AccessViolation, like a trap: the path is alive, the error is its result.
     // A constant address is checked in Kotlin (onConst returns false on a violation) and takes one side; a symbolic
     // one forks on the bounds condition, and the access itself happens inside the fork block, on the valid side.
+    // A store that would grow an account's data (the runtime lets it through) is not modeled: the path ends as
+    // Unsupported (with a symbolic address, a separate fork first), so that the AccessViolation side never covers runs
+    // the runner completes.
     private fun memoryAccess(
         scope: SbpfStepScope,
+        pc: Int,
         addr: UExpr<UBvSort>,
         width: Width,
         store: Boolean,
         onConst: SbpfState.(ULong) -> Boolean,
         onSymbolic: SbpfState.() -> Unit,
     ) {
+        val n = width.bits / 8
+        val layout = scope.calcOnState { memoryModel.layout }
         val constAddr = addr.constValue()
         stats.memoryAccess(store, symbolic = constAddr == null) {
             if (constAddr != null) {
-                scope.doWithState { if (!onConst(constAddr)) result = SbpfResult.AccessViolation }
-            } else {
-                val inBounds = scope.calcOnState {
-                    memoryModel.layout.accessCondition(ctx, addr, width.bits / 8, store)
+                scope.doWithState {
+                    if (onConst(constAddr)) return@doWithState
+                    result = if (store && layout.isGrowth(constAddr, n)) {
+                        SbpfResult.Unsupported(growthUnsupported(pc))
+                    } else {
+                        SbpfResult.AccessViolation(addr, n, store)
+                    }
                 }
+                return@memoryAccess
+            }
+            if (store) {
+                val growth = layout.growthCondition(ctx, addr, n)
+                if (growth != ctx.falseExpr) {
+                    scope.fork(
+                        ctx.mkNot(growth),
+                        blockOnFalseState = { result = SbpfResult.Unsupported(growthUnsupported(pc)) },
+                    ) ?: return@memoryAccess
+                }
+            }
+            val inBounds = layout.accessCondition(ctx, addr, n, store)
+            val spaces = layout.accountSpaceConditions(ctx, addr, n, store).values.toList()
+            if (spaces.isEmpty()) {
                 scope.fork(
                     inBounds,
                     blockOnTrueState = { onSymbolic() },
-                    blockOnFalseState = { result = SbpfResult.AccessViolation },
+                    blockOnFalseState = { result = SbpfResult.AccessViolation(addr, n, store) },
                 )
+                return@memoryAccess
             }
+            // The runtime names a violation after the account whose address space holds the access, otherwise it is
+            // ProgramFailedToComplete: the violating side is split by name, so that every path has one.
+            val violation = ctx.mkNot(inBounds)
+            val classes = spaces + ctx.mkNot(ctx.mkOr(spaces))
+            val access: SbpfState.() -> Unit = { onSymbolic() }
+            val violate: SbpfState.() -> Unit = { result = SbpfResult.AccessViolation(addr, n, store) }
+            scope.forkMulti(listOf(inBounds to access) + classes.map { ctx.mkAnd(violation, it) to violate })
         }
+    }
+
+    private fun growthUnsupported(pc: Int) =
+        "pc $pc: a store into the realloc spare of an account (growing its data) is not supported yet"
+
+    // There are no calls yet, so return is always from the entry point. The path is alive: it finished, it is not
+    // infeasible. A nonzero r0 is the program's error code: the runtime stops there, before it looks at the accounts
+    // (vm.rs:359-362); with a symbolic r0 both sides are paths. With r0 = 0 the runtime then checks the accounts the
+    // program left (RuntimeChecks.kt); the path is Exited only past those checks.
+    private fun visitReturn(scope: SbpfStepScope) {
+        val r0 = scope.calcOnState { memory.stack.readRegister(0, ctx.bv64Sort) }
+        scope.check(ctx.mkEq(r0, ctx.mkBv(0L, ctx.bv64Sort))) { result = SbpfResult.ErrorCode } ?: return
+        if (!scope.runtimeChecks(ctx)) return
+        scope.doWithState { result = SbpfResult.Exited }
     }
 
     private fun SbpfState.address(expr: Expr, pc: Int): UExpr<UBvSort> {

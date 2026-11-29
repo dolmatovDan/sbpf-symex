@@ -1,7 +1,9 @@
 package org.sbpf.symex.machine
 
 import io.ksmt.expr.KBitVec64Value
+import io.ksmt.expr.KBitVec8Value
 import io.ksmt.sort.KBv64Sort
+import io.ksmt.sort.KBv8Sort
 import org.sbpf.symex.ir.IrFunction
 import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.Step
@@ -14,6 +16,7 @@ import org.sbpf.symex.result.PathResult
 import org.sbpf.symex.result.RunStats
 import org.sbpf.symex.result.toPathResult
 import org.usvm.StateCollectionStrategy
+import org.usvm.UBvSort
 import org.usvm.UExpr
 import org.usvm.UMachine
 import org.usvm.UMachineOptions
@@ -31,7 +34,7 @@ class SbpfMachine(
     override val options: UMachineOptions = defaultOptions,
     // Record the per-instruction register trace (SbpfState.trace).
     private val recordTrace: Boolean = false,
-    // Input region: program id and instruction data (concrete bytes or a symbolic string of a known length).
+    // Input region: program id, instruction data and accounts, each value concrete or symbolic (InputSpec).
     private val input: InputSpec = InputSpec.EMPTY,
     // Heap size of the run: the VM takes it from the transaction (32 KiB by default, up to 256 KiB).
     private val heapSize: ULong = DEFAULT_HEAP_SIZE,
@@ -124,7 +127,15 @@ fun SbpfState.registers(): List<ULong> = registerExprs().map { valueOf(it) }
 fun SbpfState.traceValues(): List<List<ULong>> =
     trace.map { entry -> entry.registers.map { valueOf(it) } + entry.pc.toULong() }
 
-private fun SbpfState.valueOf(expr: UExpr<KBv64Sort>): ULong {
+// A byte in the path's model.
+fun SbpfState.byteValue(expr: UExpr<KBv8Sort>): Byte {
+    val model = requireNotNull(models.firstOrNull()) { "path has no model" }
+    return (model.eval(expr) as KBitVec8Value).byteValue
+}
+
+// A 64-bit value in the path's model.
+fun <S : UBvSort> SbpfState.valueOf(expr: UExpr<S>): ULong {
+    require(expr.sort.sizeBits == 64u) { "value of ${expr.sort.sizeBits} bits" }
     val model = requireNotNull(models.firstOrNull()) { "path has no model" }
     return (model.eval(expr) as KBitVec64Value).longValue.toULong()
 }

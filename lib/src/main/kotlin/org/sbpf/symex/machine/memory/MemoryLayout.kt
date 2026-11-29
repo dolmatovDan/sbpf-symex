@@ -25,8 +25,41 @@ private const val OFFSET_BITS = 28
 private const val MAX_SLOT = 4uL
 private const val MAX_OFFSET = 0xFFFFFFFuL
 
+// The VM region an address belongs to, coarsely: what shape analysis reasons about.
+enum class VmRegion { Rodata, Stack, Heap, Input }
+
+// What a memory region holds. The input region is cut the way the runner maps it (memory-notes.md, 3.2): the shared
+// buffer (entry count, account headers, rent_epoch, instruction data, program id, account pointers) and the data of
+// every full account as a region of its own; the realloc spare after the data has no region at all.
+sealed interface RegionKind {
+    val vmRegion: VmRegion
+
+    data object Rodata : RegionKind {
+        override val vmRegion get() = VmRegion.Rodata
+    }
+
+    data object Stack : RegionKind {
+        override val vmRegion get() = VmRegion.Stack
+    }
+
+    data object Heap : RegionKind {
+        override val vmRegion get() = VmRegion.Heap
+    }
+
+    data object InputBuffer : RegionKind {
+        override val vmRegion get() = VmRegion.Input
+    }
+
+    // Data of the full account at input entry `entry`.
+    data class AccountData(val entry: Int) : RegionKind {
+        override val vmRegion get() = VmRegion.Input
+    }
+}
+
 // One VM memory region: [start, start + size). Immutable regions reject stores.
-class MemoryRegion(val name: String, val start: ULong, val size: ULong, val writable: Boolean) {
+class MemoryRegion(val kind: RegionKind, val start: ULong, val size: ULong, val writable: Boolean) {
+    val name: String get() = kind.toString()
+
     init {
         require(start shr 32 <= MAX_SLOT) { "$name: start 0x${start.toString(16)} is outside the VM slots" }
         // Both checks are needed: with the start offset past MAX_OFFSET the subtraction below would wrap around.
@@ -60,13 +93,12 @@ class MemoryRegion(val name: String, val start: ULong, val size: ULong, val writ
 class MemoryLayout(
     sbpfVersion: Int,
     roRegion: RoRegion,
-    inputSize: ULong,
+    val input: InputSpec,
     heapSize: ULong = DEFAULT_HEAP_SIZE,
 ) {
     val rodata: MemoryRegion
-    val stack = MemoryRegion("stack", MM_STACK_START, STACK_SIZE, writable = true)
-    val heap = MemoryRegion("heap", MM_HEAP_START, heapSize, writable = true)
-    val input = MemoryRegion("input", MM_INPUT_START, inputSize, writable = true)
+    val stack = MemoryRegion(RegionKind.Stack, MM_STACK_START, STACK_SIZE, writable = true)
+    val heap = MemoryRegion(RegionKind.Heap, MM_HEAP_START, heapSize, writable = true)
 
     init {
         // v0: code and rodata in slot 1; v3: only rodata, in slot 0 (memory-notes.md, 1.4). The loader (agave's
@@ -77,15 +109,112 @@ class MemoryLayout(
             "ro_region at 0x${roRegion.vaddr.toString(16)} in sBPF v$sbpfVersion, " +
                 "expected 0x${expectedStart.toString(16)}"
         }
-        rodata = MemoryRegion("rodata", roRegion.vaddr, roRegion.data.size.toULong(), writable = false)
+        rodata = MemoryRegion(RegionKind.Rodata, roRegion.vaddr, roRegion.data.size.toULong(), writable = false)
     }
 
-    val regions: List<MemoryRegion> = listOf(rodata, stack, heap, input)
+    // The address space of a full account, as VM addresses: its data [start, dataEnd), then the realloc spare up to
+    // spaceEnd. Built once; every account predicate below walks this list.
+    private class AccountSpace(val laid: InputLayout.AccountEntry, val canChange: Boolean) {
+        val start: ULong = MM_INPUT_START + laid.data.toULong()
+        val dataEnd: ULong = MM_INPUT_START + laid.spare.toULong()
+        val spaceEnd: ULong = MM_INPUT_START + laid.spaceEnd.toULong()
 
-    // The region holding the whole access [addr, addr + n), or null: an AccessViolation. A store needs a writable region.
-    // Regions do not overlap, so the first match is the only one.
-    fun findRegion(addr: ULong, n: Int, store: Boolean): MemoryRegion? =
-        regions.firstOrNull { it.contains(addr, n) && (it.writable || !store) }
+        // Whether the whole access [addr, addr + n) lies in the space.
+        fun holds(addr: ULong, n: Int): Boolean = addr >= start && addr <= spaceEnd - n.toULong()
+
+        fun holds(ctx: SbpfContext, addr: UExpr<UBvSort>, n: Int): UBoolExpr = with(ctx) {
+            mkAnd(
+                mkBvUnsignedGreaterOrEqualExpr(addr, mkBv(start.toLong(), 64u)),
+                mkBvUnsignedLessOrEqualExpr(addr, mkBv((spaceEnd - n.toULong()).toLong(), 64u)),
+            )
+        }
+
+        // The name of a violation in this space (vm.rs:393-440), or null for a store into data the program may
+        // change: such a store succeeds or grows the data, it is never a violation.
+        fun violationName(store: Boolean): String? = when {
+            store && !laid.account.isWritable -> "ReadonlyDataModified"
+            store -> if (canChange) null else "ExternalAccountDataModified"
+            canChange -> "InvalidRealloc"
+            else -> "AccountDataTooSmall"
+        }
+    }
+
+    private val accountSpaces: List<AccountSpace> =
+        input.layout.accounts.map { AccountSpace(it, input.canChangeData(it.account)) }
+
+    // The input region in pieces (memory-notes.md, 3.2): the shared buffer up to the data of each full account, the
+    // data itself (writable only if the program may change it), nothing for the realloc spare, the buffer again from
+    // the end of the spare. The data of an account without data is an empty piece and is left out.
+    val inputRegions: List<MemoryRegion> = buildList {
+        var bufferStart = 0
+        for (space in accountSpaces) {
+            val laid = space.laid
+            add(inputPiece(RegionKind.InputBuffer, bufferStart, laid.data, writable = true))
+            add(inputPiece(RegionKind.AccountData(laid.entry), laid.data, laid.spare, space.canChange))
+            bufferStart = laid.spaceEnd
+        }
+        add(inputPiece(RegionKind.InputBuffer, bufferStart, input.layout.size, writable = true))
+    }.filter { it.size > 0uL }
+
+    val regions: List<MemoryRegion> = listOf(rodata, stack, heap) + inputRegions
+
+    // The region holding the whole access [addr, addr + n), or null: an AccessViolation. A store needs a writable
+    // region. Regions do not overlap, so the first match is the only one. filter narrows the regions considered.
+    fun findRegion(
+        addr: ULong,
+        n: Int,
+        store: Boolean,
+        filter: (MemoryRegion) -> Boolean = { true },
+    ): MemoryRegion? = regions.firstOrNull { filter(it) && it.contains(addr, n) && (it.writable || !store) }
+
+    // The entry of the full account whose address space [data, data + data_len + 10240) holds the whole access
+    // [addr, addr + n), or null. The runtime names an access violation there after the account (vm.rs:393-440).
+    fun accountDataRange(addr: ULong, n: Int = 1): Int? = accountSpaces.firstOrNull { it.holds(addr, n) }?.laid?.entry
+
+    // The name the runtime gives to an access violation of n bytes at addr (memory-notes.md, 3.3): inside an
+    // account's address space it depends on what the program may do with the data, elsewhere it is
+    // ProgramFailedToComplete. A store the program may make there either succeeds or grows the data (isGrowth), so it
+    // never reaches here.
+    fun accessViolationName(addr: ULong, n: Int, store: Boolean): String {
+        val space = accountSpaces.firstOrNull { it.holds(addr, n) } ?: return PROGRAM_FAILED
+        return checkNotNull(space.violationName(store)) {
+            "a store at 0x${addr.toString(16)} into data the program may change"
+        }
+    }
+
+    // One condition per name the runtime gives to a violation inside an account's address space: the access
+    // [addr, addr + n) lies entirely in such a space. The spaces do not overlap. At most two names per access kind
+    // (with ProgramFailedToComplete for the rest, three classes), so splitting a violation by name costs a few solver
+    // checks however many accounts there are.
+    fun accountSpaceConditions(ctx: SbpfContext, addr: UExpr<UBvSort>, n: Int, store: Boolean): Map<String, UBoolExpr> =
+        accountSpaces.filter { it.spaceEnd - it.start >= n.toULong() }
+            .mapNotNull { space -> space.violationName(store)?.let { it to space.holds(ctx, addr, n) } }
+            .groupBy({ it.first }, { it.second })
+            .mapValues { (_, conditions) -> ctx.mkOr(conditions) }
+
+    // A store of n bytes at addr the runtime would let grow the data of an account (the access violation handler,
+    // transaction.rs:518-622): inside the address space of an account whose data the program may change, but not
+    // entirely inside its current data. The machine does not model the growth.
+    fun isGrowth(addr: ULong, n: Int): Boolean = accountSpaces.any {
+        it.canChange && it.holds(addr, n) && addr > it.dataEnd - n.toULong()
+    }
+
+    // The same as a formula over a symbolic address.
+    fun growthCondition(ctx: SbpfContext, addr: UExpr<UBvSort>, n: Int): UBoolExpr = with(ctx) {
+        val cases = accountSpaces.filter { it.canChange && it.spaceEnd - it.start >= n.toULong() }.map {
+            mkAnd(it.holds(ctx, addr, n), mkBvUnsignedGreaterExpr(addr, mkBv((it.dataEnd - n.toULong()).toLong(), 64u)))
+        }
+        if (cases.isEmpty()) falseExpr else mkOr(cases)
+    }
+
+    // What the byte at addr is in the input region (an account field, instruction data…), or null outside it.
+    fun fieldAt(addr: ULong): InputField? {
+        if (addr < MM_INPUT_START || addr - MM_INPUT_START >= input.layout.size.toULong()) return null
+        return input.layout.fieldAt((addr - MM_INPUT_START).toInt())
+    }
+
+    private fun inputPiece(kind: RegionKind, from: Int, to: Int, writable: Boolean) =
+        MemoryRegion(kind, MM_INPUT_START + from.toULong(), (to - from).toULong(), writable)
 }
 
 // Key of a byte in the memory collection: the slot in bits 28..31 and the offset in bits 0..27. Collection keys are
@@ -99,17 +228,25 @@ fun key(addr: ULong): Int {
     return (slot.toInt() shl OFFSET_BITS) or offset.toInt()
 }
 
+private const val PROGRAM_FAILED = "ProgramFailedToComplete"
+
 // The same mapping for a symbolic address: bits 32..35 (the slot) over bits 0..27 (the offset). It agrees with key
 // exactly on the addresses accessCondition allows: there the dropped bits 28..31 and 36..63 are zero.
 fun SbpfContext.symbolicKey(addr: UExpr<UBvSort>): UExpr<SbpfSizeSort> =
     mkBvConcatExpr(mkBvExtractExpr(35, 32, addr), mkBvExtractExpr(27, 0, addr)).asExpr(bv32Sort)
 
-// findRegion as a formula: the access [addr, addr + n) lies in some region (a writable one for a store). Bounds are
-// compared as addr <= end - n, like MemoryRegion.contains, so addr + n cannot wrap around.
-fun MemoryLayout.accessCondition(ctx: SbpfContext, addr: UExpr<UBvSort>, n: Int, store: Boolean): UBoolExpr =
+// findRegion as a formula: the access [addr, addr + n) lies in some region (a writable one for a store) that passes
+// filter. Bounds are compared as addr <= end - n, like MemoryRegion.contains, so addr + n cannot wrap around.
+fun MemoryLayout.accessCondition(
+    ctx: SbpfContext,
+    addr: UExpr<UBvSort>,
+    n: Int,
+    store: Boolean,
+    filter: (MemoryRegion) -> Boolean = { true },
+): UBoolExpr =
     with(ctx) {
         val cases = regions
-            .filter { n.toULong() <= it.size && (it.writable || !store) }
+            .filter { filter(it) && n.toULong() <= it.size && (it.writable || !store) }
             .map { it.contains(ctx, addr, n) }
         if (cases.isEmpty()) falseExpr else mkOr(cases)
     }

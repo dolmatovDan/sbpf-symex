@@ -10,8 +10,8 @@ import org.sbpf.symex.machine.block
 import org.sbpf.symex.machine.function
 import org.sbpf.symex.machine.imm
 import org.sbpf.symex.machine.load
+import org.sbpf.symex.machine.memory.BytesMode
 import org.sbpf.symex.machine.memory.InputSpec
-import org.sbpf.symex.machine.memory.IxMode
 import org.sbpf.symex.machine.module
 import org.sbpf.symex.machine.reg
 import org.sbpf.symex.machine.store
@@ -31,7 +31,7 @@ class MemoryStatsTest {
     private fun program(vararg statements: Stmt) =
         module(function("entrypoint", block(0, *statements, exit = Exit.Return(statements.size))))
 
-    private val symbolicByte = InputSpec(ByteArray(32), IxMode.Symbolic(1))
+    private val symbolicByte = InputSpec(ByteArray(32), BytesMode.Symbolic(1))
 
     private fun measure(vararg statements: Stmt): RunStats =
         SbpfMachine(program(*statements), input = symbolicByte, statsMode = StatsMode.Time).use { machine ->

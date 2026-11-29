@@ -5,31 +5,24 @@ import org.sbpf.symex.ir.CmpOp
 import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Expr
 import org.sbpf.symex.ir.Fault
-import org.sbpf.symex.ir.IrModule
-import org.sbpf.symex.ir.Stmt
 import org.sbpf.symex.ir.Width
-import org.sbpf.symex.result.PathResult
+import org.sbpf.symex.machine.memory.BytesMode
+import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.result.PathStatus
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 // Machine mechanics on hand-built IR. Instruction semantics are checked by DiffTest against the runner.
 class SbpfMachineTest {
     // Inputs are known, so every condition is a constant and there is exactly one path; the trace is always recorded.
-    private fun pathOf(module: IrModule) = SbpfMachine(module, recordTrace = true).use { it.results() }.single()
-
     private fun divisorCheck(divisor: ULong) = program(
         assign(0, 1, imm(divisor)),
         check(1, Expr.Cmp(CmpOp.Ne, reg(1), imm(0uL))),
         assign(1, 2, imm(1uL)),
     )
-
-    private fun program(vararg statements: Stmt) =
-        module(function("entrypoint", block(0, *statements, exit = Exit.Return(statements.size))))
-
-    private fun PathResult.pcs() = trace.map { it.last() }
 
     // Entry registers match the VM's: the runner writes the same values into the first trace entry.
     @Test
@@ -57,7 +50,8 @@ class SbpfMachineTest {
     fun checkFails() {
         val path = pathOf(divisorCheck(0uL))
         assertEquals(PathStatus.Failure, path.status)
-        assertEquals("DivideByZero", path.error)
+        assertEquals("ProgramFailedToComplete", path.error)
+        assertEquals("DivideByZero", path.detail)
         assertEquals(entryRegisters()[2], path.registers[2])
     }
 
@@ -89,11 +83,14 @@ class SbpfMachineTest {
         assertEquals(listOf(0uL, 1uL), pathOf(divisorCheck(0uL)).pcs())
     }
 
-    // A nonzero r0 at exit is the program's error code; decoding it is not implemented yet.
+    // A nonzero r0 at exit is the program's error code, decoded like InstructionError::from(u64).
     @Test
-    fun exitCodeNotSupported() {
-        val ir = program(assign(0, 0, imm(7uL)))
-        assertFailsWith<NotImplementedError> { pathOf(ir) }
+    fun exitCode() {
+        val custom = pathOf(program(assign(0, 0, imm(7uL))))
+        assertEquals(PathStatus.Failure, custom.status)
+        assertEquals("Custom(7)", custom.error)
+        assertEquals("exit with r0 = 0x7", custom.detail)
+        assertEquals("InvalidInstructionData", pathOf(program(assign(0, 0, imm(3uL shl 32)))).error)
     }
 
     // Falling through to the next block is not an instruction: no trace entry, no pc.
@@ -196,6 +193,22 @@ class SbpfMachineTest {
         assertEquals(2 + 3 * 10 + 1, path.trace.size)
     }
 
+    // With a symbolic r0 both sides of the exit are paths: success with r0 = 0 and the error code otherwise.
+    @Test
+    fun symbolicExitCode() {
+        val ir = program(load(0, 0, Width.W8, reg(2)))
+        val paths = SbpfMachine(ir, recordTrace = true, input = InputSpec(PROGRAM_ID, BytesMode.Symbolic(1)))
+            .use { it.results() }
+        assertEquals(2, paths.size)
+        val success = paths.single { it.status == PathStatus.Success }
+        assertEquals(0uL, success.registers[0])
+        val failure = paths.single { it.status == PathStatus.Failure }
+        val code = failure.registers[0]
+        assertTrue(code in 1uL..255uL)
+        assertEquals("Custom($code)", failure.error)
+        assertEquals("exit with r0 = 0x${code.toString(16)}", failure.detail)
+    }
+
     // A trap ends the path with its error; the VM records the instruction before failing on it.
     @Test
     fun trapUnsupportedInstruction() {
@@ -207,7 +220,8 @@ class SbpfMachineTest {
         )
         val path = pathOf(ir)
         assertEquals(PathStatus.Failure, path.status)
-        assertEquals("UnsupportedInstruction", path.error)
+        assertEquals("ProgramFailedToComplete", path.error)
+        assertEquals("UnsupportedInstruction", path.detail)
         assertEquals(listOf(0uL, 1uL), path.pcs())
     }
 
@@ -223,7 +237,8 @@ class SbpfMachineTest {
         )
         val path = pathOf(ir)
         assertEquals(PathStatus.Failure, path.status)
-        assertEquals("ExecutionOverrun", path.error)
+        assertEquals("ProgramFailedToComplete", path.error)
+        assertEquals("ExecutionOverrun", path.detail)
         assertEquals(listOf(0uL), path.pcs())
     }
 

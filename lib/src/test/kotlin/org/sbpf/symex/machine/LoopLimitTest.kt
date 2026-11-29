@@ -1,8 +1,8 @@
 package org.sbpf.symex.machine
 
 import org.sbpf.symex.ir.Width
+import org.sbpf.symex.machine.memory.BytesMode
 import org.sbpf.symex.machine.memory.InputSpec
-import org.sbpf.symex.machine.memory.IxMode
 import org.sbpf.symex.result.PathStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,7 +12,7 @@ import kotlin.test.assertTrue
 class LoopLimitTest {
     private fun options(limit: Int?) = SbpfMachine.defaultOptions.copy(loopIterationLimit = limit)
 
-    private val symbolicByte = InputSpec(ByteArray(32), IxMode.Symbolic(1))
+    private val symbolicByte = InputSpec(ByteArray(32), BytesMode.Symbolic(1))
 
     // A loop bounded by the first byte of the instruction data: with limit L exactly the paths with 0..L
     // iterations finish, one per bound value.

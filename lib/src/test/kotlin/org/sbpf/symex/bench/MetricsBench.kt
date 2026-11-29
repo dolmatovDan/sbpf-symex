@@ -14,8 +14,8 @@ import org.sbpf.symex.machine.branchingProgram
 import org.sbpf.symex.machine.countTo
 import org.sbpf.symex.machine.imm
 import org.sbpf.symex.machine.load
+import org.sbpf.symex.machine.memory.BytesMode
 import org.sbpf.symex.machine.memory.InputSpec
-import org.sbpf.symex.machine.memory.IxMode
 import org.sbpf.symex.machine.reg
 import org.sbpf.symex.machine.stats.StatsMode
 import org.sbpf.symex.machine.storesThenSymbolicLoad
@@ -39,7 +39,7 @@ import kotlin.test.assertTrue
 class MetricsBench {
     private val output: Path = Path(requireNotNull(System.getProperty("sbpf.metrics")) { "run with ./gradlew bench" })
     private val json = Json { prettyPrint = true }
-    private val ix = InputSpec(ByteArray(32), IxMode.Symbolic(8))
+    private val ix = InputSpec(ByteArray(32), BytesMode.Symbolic(8))
 
     @Serializable
     class Report(

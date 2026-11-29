@@ -7,7 +7,9 @@ import org.sbpf.symex.ir.IrFunction
 import org.sbpf.symex.ir.Step
 import org.sbpf.symex.machine.memory.SbpfMemoryModel
 import org.usvm.PathNode
+import org.usvm.UBvSort
 import org.usvm.UCallStack
+import org.usvm.UExpr
 import org.usvm.UState
 import org.usvm.collections.immutable.internal.MutabilityOwnership
 import org.usvm.constraints.UPathConstraints
@@ -76,21 +78,33 @@ class SbpfState(
         )
     }
 
-    override val isExceptional: Boolean get() = result is SbpfResult.Failed || result is SbpfResult.AccessViolation
+    override val isExceptional: Boolean get() = result != null && result != SbpfResult.Exited
 }
 
 // One field for the path outcome: "finished" and "failed" are mutually exclusive, like JcMethodResult in JcState.
+// Names of the errors in runner terms are given by PathResult (result/PathResult.kt).
 sealed interface SbpfResult {
-    // The entry point's exit was executed. This does not mean "the path succeeded": the outcome (r0 as return code, account checks
-    // by the runtime after exit) is future post-processing, once accounts are modeled.
+    // The entry point's exit was executed with r0 = 0 and the runtime accepted the accounts.
     data object Exited : SbpfResult
+
+    // The entry point's exit was executed with r0 != 0: the program's error code, which the runtime turns into an
+    // instruction error.
+    data object ErrorCode : SbpfResult
 
     // The path ended with a VM error: a check failed or a trap was reached.
     data class Failed(val fault: Fault) : SbpfResult
 
-    // A load or store outside the regions, or a store into a read-only one. Not an IR Fault: the IR has no memory
-    // checks, the memory model decides (sbpf-ir/docs/ir.md, "load/store").
-    data object AccessViolation : SbpfResult
+    // A load or store of `width` bytes at addr outside the regions, or a store into a read-only one. Not an IR
+    // Fault: the IR has no memory checks, the memory model decides (sbpf-ir/docs/ir.md, "load/store"). The address is
+    // kept because the runtime names the error after where it points (an account's data or not).
+    class AccessViolation(val addr: UExpr<UBvSort>, val width: Int, val store: Boolean) : SbpfResult
+
+    // The runtime rejected the program's changes after exit (instruction_accounts.rs): the error as the runner names
+    // it.
+    data class InstructionError(val name: String) : SbpfResult
+
+    // The path reached behavior the machine does not model yet: it is reported, not silently dropped.
+    data class Unsupported(val reason: String) : SbpfResult
 }
 
 val SbpfState.lastStep: Step get() = pathNode.statement

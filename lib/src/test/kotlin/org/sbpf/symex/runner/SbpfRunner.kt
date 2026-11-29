@@ -1,17 +1,23 @@
 package org.sbpf.symex.runner
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.sbpf.symex.ir.IrJson
 import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.parseIr
+import org.sbpf.symex.machine.memory.AccountSpec
+import org.sbpf.symex.machine.memory.BytesMode
+import org.sbpf.symex.machine.memory.Field
+import org.sbpf.symex.machine.memory.InputEntry
 import org.sbpf.symex.machine.memory.InputSpec
-import org.sbpf.symex.machine.memory.IxMode
 import org.sbpf.symex.machine.memory.decodeBase58
+import org.sbpf.symex.machine.memory.decodeHex
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.ExperimentalPathApi
@@ -34,10 +40,15 @@ class SbpfRunner(sbpfIr: Path) {
     fun lift(program: Path): IrModule =
         parseIr(execute("lift", program.toString()), Json(IrJson) { ignoreUnknownKeys = false })
 
-    fun run(example: Path, version: Int): Outcome = withTempDir { dir ->
+    // overrides replace fields of the example (e.g. instruction_data), so that a test can vary one example.
+    fun run(
+        example: Path,
+        version: Int,
+        overrides: Map<String, JsonElement> = emptyMap(),
+    ): Outcome = withTempDir { dir ->
         // Paths in an example are relative to its file, but the copy lives in another directory.
         val program = JsonPrimitive(programOf(example, version).toString())
-        val copy = JsonObject(readExample(example) + ("program" to program))
+        val copy = JsonObject(readExample(example) + overrides + ("program" to program))
         val file = dir.resolve(example.fileName).apply { writeText(copy.toString()) }
         OutcomeJson.decodeFromString<Outcome>(execute("run", file.toString(), "--registers", "--trace"))
     }
@@ -46,20 +57,35 @@ class SbpfRunner(sbpfIr: Path) {
     // (jmp32 exists only in v3).
     fun versionsOf(example: Path): List<Int> = programBaseAndVersions(example).second
 
-    // The machine's input for the example: the program id and the instruction data, so the symbolic run sees the
-    // same input region as the runner. Accounts are not modeled yet.
-    fun inputOf(example: Path): InputSpec {
-        val json = readExample(example)
-        require(json["accounts"]?.jsonArray.isNullOrEmpty()) {
-            "$example: accounts are not supported by the machine yet"
-        }
+    // The machine's input for the example: the program id, the instruction data and the accounts, all concrete, so the
+    // symbolic run sees the same input region as the runner. A repeated key is a duplicate of its first entry, and the
+    // flags of a key are ORed over its entries, as the runtime compiles the message (memory-notes.md, 3).
+    fun inputOf(example: Path, overrides: Map<String, JsonElement> = emptyMap()): InputSpec {
+        val json = readExample(example) + overrides
         val programId = decodeBase58(json.getValue("program_id").jsonPrimitive.content)
-        val hex = json.getValue("instruction_data").jsonPrimitive.content
-        require(hex.length % 2 == 0 && hex.all { it in "0123456789abcdefABCDEF" }) {
-            "$example: instruction_data is not hex: $hex"
+        val ix = decodeHex(json.getValue("instruction_data").jsonPrimitive.content)
+        val accounts = json["accounts"]?.jsonArray.orEmpty().map { it.jsonObject }
+        val keys = accounts.map { it.getValue("key").jsonPrimitive.content }
+        fun flag(account: JsonObject, name: String) = account[name]?.jsonPrimitive?.boolean ?: false
+        fun anyFlag(key: String, name: String) = accounts.indices.any { keys[it] == key && flag(accounts[it], name) }
+        val entries = accounts.mapIndexed { index, account ->
+            val key = keys[index]
+            val first = keys.indexOf(key)
+            if (first < index) return@mapIndexed InputEntry.Duplicate(first)
+            // rent_epoch is not read: the program always sees u64::MAX there.
+            InputEntry.Account(
+                AccountSpec(
+                    key = Field.Concrete(decodeBase58(key)),
+                    owner = decodeBase58(account.getValue("owner").jsonPrimitive.content),
+                    lamports = Field.Concrete(account.getValue("lamports").jsonPrimitive.content.toULong()),
+                    data = BytesMode.Concrete(decodeHex(account["data"]?.jsonPrimitive?.content ?: "")),
+                    isSigner = Field.Concrete(anyFlag(key, "is_signer")),
+                    isWritable = anyFlag(key, "is_writable"),
+                    executable = flag(account, "executable"),
+                ),
+            )
         }
-        val ix = hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        return InputSpec(programId, IxMode.Concrete(ix))
+        return InputSpec(programId, BytesMode.Concrete(ix), entries)
     }
 
     // The program for a given version is the sibling .v<version>.so of the one in the example.

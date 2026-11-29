@@ -1,11 +1,11 @@
 package org.sbpf.symex.machine.memory
 
 import org.sbpf.symex.ir.RoRegion
+import org.sbpf.symex.machine.PROGRAM_ID
 import org.sbpf.symex.machine.SbpfComponents
 import org.sbpf.symex.machine.SbpfContext
 import org.usvm.UMachineOptions
 import kotlin.test.Test
-import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
@@ -13,11 +13,40 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class MemoryLayoutTest {
-    private fun layout(version: Int = 3, rodata: Int = 16, inputSize: ULong = 64uL) = MemoryLayout(
+    // 16 bytes of instruction data: a 64-byte input region without accounts.
+    private val noAccounts = InputSpec(PROGRAM_ID, BytesMode.Symbolic(16))
+
+    private fun account(data: Int, writable: Boolean, owned: Boolean) = InputEntry.Account(
+        AccountSpec(
+            key = Field.Symbolic,
+            owner = if (owned) PROGRAM_ID else ByteArray(32),
+            lamports = Field.Symbolic,
+            data = BytesMode.Symbolic(data),
+            isWritable = writable,
+        ),
+    )
+
+    // One account of every kind: data the program may change, read-only data, a foreign account, a duplicate and an
+    // account without data.
+    private val withAccounts = InputSpec(
+        PROGRAM_ID,
+        BytesMode.Symbolic(4),
+        listOf(
+            account(data = 16, writable = true, owned = true),
+            account(data = 8, writable = false, owned = true),
+            account(data = 5, writable = true, owned = false),
+            InputEntry.Duplicate(0),
+            account(data = 0, writable = true, owned = true),
+        ),
+    )
+
+    private fun layout(version: Int = 3, rodata: Int = 16, input: InputSpec = noAccounts) = MemoryLayout(
         version,
         RoRegion(if (version == 0) MM_RODATA_V0_START else MM_RODATA_V3_START, ByteArray(rodata)),
-        inputSize,
+        input,
     )
+
+    private fun InputSpec.entry(index: Int) = layout.entries[index] as InputLayout.AccountEntry
 
     // rodata lives in slot 1 in v0 (together with the code) and in slot 0 in v3; the other regions do not move.
     @Test
@@ -27,15 +56,16 @@ class MemoryLayoutTest {
         val v3 = layout(version = 3)
         assertEquals(MM_STACK_START, v3.stack.start)
         assertEquals(MM_HEAP_START, v3.heap.start)
-        assertEquals(MM_INPUT_START, v3.input.start)
+        assertEquals(MM_INPUT_START, v3.inputRegions.single().start)
+        assertEquals(64uL, v3.inputRegions.single().size)
         assertEquals(DEFAULT_HEAP_SIZE, v3.heap.size)
         // The region must start at the slot start: anything else means the lifter's loader config changed
         // (with optimize_rodata = true the v0 region would start at the first section).
         assertFailsWith<IllegalArgumentException> {
-            MemoryLayout(0, RoRegion(MM_RODATA_V3_START, ByteArray(1)), 16uL)
+            MemoryLayout(0, RoRegion(MM_RODATA_V3_START, ByteArray(1)), noAccounts)
         }
         assertFailsWith<IllegalArgumentException> {
-            MemoryLayout(0, RoRegion(MM_RODATA_V0_START + 0x120uL, ByteArray(216)), 16uL)
+            MemoryLayout(0, RoRegion(MM_RODATA_V0_START + 0x120uL, ByteArray(216)), noAccounts)
         }
     }
 
@@ -61,13 +91,14 @@ class MemoryLayoutTest {
         assertNull(l.findRegion(ULong.MAX_VALUE - 3uL, 8, store = false))
     }
 
-    // rodata is readable but not writable; the input is both.
+    // rodata is readable but not writable; the input buffer is both.
     @Test
     fun rodataIsReadOnly() {
         val l = layout(rodata = 16)
         assertSame(l.rodata, l.findRegion(l.rodata.start, 8, store = false))
         assertNull(l.findRegion(l.rodata.start, 8, store = true))
-        assertSame(l.input, l.findRegion(l.input.start, 8, store = true))
+        val input = l.inputRegions.single()
+        assertSame(input, l.findRegion(input.start, 8, store = true))
     }
 
     // An empty rodata (as in hand-built IR) makes address 0 an AccessViolation in v3, where the slot is otherwise rodata.
@@ -76,6 +107,98 @@ class MemoryLayoutTest {
         val l = layout(rodata = 0)
         assertNull(l.findRegion(0uL, 1, store = false))
         assertEquals(0uL, l.rodata.size)
+    }
+
+    // The input is cut as the runner maps it: buffer, data, (spare), buffer… An account without data has no data
+    // region; the duplicate lives in the buffer.
+    @Test
+    fun inputRegions() {
+        val l = layout(input = withAccounts)
+        val kinds = l.inputRegions.map { it.kind }
+        val buffer = RegionKind.InputBuffer
+        val data = { entry: Int -> RegionKind.AccountData(entry) }
+        assertEquals(listOf(buffer, data(0), buffer, data(1), buffer, data(2), buffer, buffer), kinds)
+        val first = withAccounts.entry(0)
+        assertEquals(MM_INPUT_START + first.data.toULong(), l.inputRegions[1].start)
+        assertEquals(16uL, l.inputRegions[1].size)
+        assertEquals(MM_INPUT_START + (first.spare + 10240).toULong(), l.inputRegions[2].start)
+        assertEquals(MM_INPUT_START + withAccounts.layout.size.toULong(), l.inputRegions.last().end)
+    }
+
+    // Data is writable only if the program may change it (is_writable and owned by the program); the header around it
+    // is always writable, and so is the data of a duplicate's original, through the same addresses.
+    @Test
+    fun dataRights() {
+        val l = layout(input = withAccounts)
+        fun dataAddr(entry: Int) = MM_INPUT_START + withAccounts.entry(entry).data.toULong()
+        assertSame(l.inputRegions[1], l.findRegion(dataAddr(0), 8, store = true), "writable and owned")
+        assertNull(l.findRegion(dataAddr(1), 8, store = true), "not writable")
+        assertSame(l.inputRegions[3], l.findRegion(dataAddr(1), 8, store = false))
+        assertNull(l.findRegion(dataAddr(2), 1, store = true), "owned by another program")
+        assertSame(l.inputRegions[5], l.findRegion(dataAddr(2), 1, store = false))
+        val lamports = MM_INPUT_START + withAccounts.entry(1).lamports.toULong()
+        assertEquals(RegionKind.InputBuffer, l.findRegion(lamports, 8, store = true)?.kind, "the header is writable")
+    }
+
+    // The realloc spare has no region: nothing is accessible there, for any account; the account's address range
+    // covers it, so that the runtime's name for the error can be found.
+    @Test
+    fun spareIsUnmapped() {
+        val l = layout(input = withAccounts)
+        for (entry in listOf(0, 1, 2, 4)) {
+            val laid = withAccounts.entry(entry)
+            val spare = MM_INPUT_START + laid.spare.toULong()
+            assertNull(l.findRegion(spare, 1, store = false), "spare of $entry")
+            assertNull(l.findRegion(spare, 1, store = true), "spare of $entry")
+            assertNull(l.findRegion(spare - 4uL, 8, store = false), "a load crossing into the spare of $entry")
+            assertEquals(entry, l.accountDataRange(spare))
+            assertEquals(entry, l.accountDataRange(spare + 10239uL))
+            assertNull(l.accountDataRange(spare + 10240uL), "pad8 or rent_epoch after the spare")
+            assertNull(l.accountDataRange(spare + 10236uL, 8), "an access crossing the end of the space")
+            assertEquals(entry, l.accountDataRange(spare + 10232uL, 8))
+        }
+        assertNull(l.accountDataRange(MM_INPUT_START + withAccounts.entry(1).lamports.toULong()))
+        assertNull(l.accountDataRange(MM_STACK_START))
+    }
+
+    @Test
+    fun fieldAt() {
+        val l = layout(input = withAccounts)
+        val a = withAccounts.entry(2)
+        fun at(offset: Int) = l.fieldAt(MM_INPUT_START + offset.toULong())
+        assertEquals(InputField(null, InputFieldKind.Count), at(0))
+        assertEquals(InputField(2, InputFieldKind.Flags), at(a.flags))
+        assertEquals(InputField(2, InputFieldKind.Flags), at(a.key - 1))
+        assertEquals(InputField(2, InputFieldKind.Key), at(a.key))
+        assertEquals(InputField(2, InputFieldKind.Owner), at(a.owner + 31))
+        assertEquals(InputField(2, InputFieldKind.Lamports), at(a.lamports))
+        assertEquals(InputField(2, InputFieldKind.DataLen), at(a.dataLen + 7))
+        assertEquals(InputField(2, InputFieldKind.Data), at(a.data + 4))
+        assertEquals(InputField(2, InputFieldKind.Spare), at(a.spare))
+        assertEquals(InputField(2, InputFieldKind.Padding), at(a.rentEpoch - 1), "pad8 of 5 bytes of data")
+        assertEquals(InputField(2, InputFieldKind.RentEpoch), at(a.rentEpoch))
+        assertEquals(InputField(3, InputFieldKind.Duplicate), at(withAccounts.layout.entries[3].start))
+        val input = withAccounts.layout
+        assertEquals(InputField(null, InputFieldKind.IxLen), at(input.ixLenOffset))
+        assertEquals(InputField(null, InputFieldKind.Ix), at(input.ixOffset + 3))
+        assertEquals(InputField(null, InputFieldKind.ProgramId), at(input.programIdOffset))
+        assertEquals(InputField(null, InputFieldKind.Pointers), at(input.pointersOffset))
+        assertNull(l.fieldAt(MM_INPUT_START + input.size.toULong()))
+        assertNull(l.fieldAt(MM_STACK_START))
+    }
+
+    // filter leaves out regions: here everything but the stack.
+    @Test
+    fun filter() {
+        val l = layout(input = withAccounts)
+        val stackOnly = { region: MemoryRegion -> region.kind == RegionKind.Stack }
+        assertSame(l.stack, l.findRegion(l.stack.start, 8, store = true, filter = stackOnly))
+        assertNull(l.findRegion(l.heap.start, 8, store = false, filter = stackOnly))
+        SbpfContext(SbpfComponents(UMachineOptions())).use { ctx ->
+            val heap = ctx.mkBv(l.heap.start.toLong(), 64u)
+            assertEquals(ctx.trueExpr, l.accessCondition(ctx, heap, 8, store = false))
+            assertEquals(ctx.falseExpr, l.accessCondition(ctx, heap, 8, store = false, filter = stackOnly))
+        }
     }
 
     // Keys stay non-negative (the collection compares them as signed) and distinct across slots.
@@ -89,11 +212,11 @@ class MemoryLayoutTest {
         assertFailsWith<IllegalArgumentException> { key(0x500000000uL) }
     }
 
-    // The formula for symbolic addresses agrees with findRegion on every region boundary, width and access kind:
-    // on constants KSMT folds it to true or false.
+    // The formula for symbolic addresses agrees with findRegion on every region boundary, width and access kind,
+    // input pieces and the gaps of the spare included: on constants KSMT folds it to true or false.
     @Test
     fun accessConditionAgreesWithFindRegion() {
-        val l = layout(rodata = 16)
+        val l = layout(rodata = 16, input = withAccounts)
         SbpfContext(SbpfComponents(UMachineOptions())).use { ctx ->
             for (region in l.regions) for (n in listOf(1, 2, 4, 8)) for (store in listOf(false, true)) {
                 val last = region.end - n.toULong()
@@ -112,58 +235,13 @@ class MemoryLayoutTest {
     // The region size is limited by the key: a region past 2^28 bytes could not be addressed.
     @Test
     fun regionMustFitTheSlot() {
-        assertFailsWith<IllegalArgumentException> { MemoryRegion("big", MM_HEAP_START, 0x10000001uL, writable = true) }
-        MemoryRegion("max", MM_HEAP_START, 0x10000000uL, writable = true)
+        assertFailsWith<IllegalArgumentException> {
+            MemoryRegion(RegionKind.Heap, MM_HEAP_START, 0x10000001uL, writable = true)
+        }
+        MemoryRegion(RegionKind.Heap, MM_HEAP_START, 0x10000000uL, writable = true)
         // A start past the keyed part of the slot: the size bound would wrap around without the start check.
         assertFailsWith<IllegalArgumentException> {
-            MemoryRegion("far", MM_HEAP_START + 0x10000001uL, 16uL, writable = true)
+            MemoryRegion(RegionKind.Heap, MM_HEAP_START + 0x10000001uL, 16uL, writable = true)
         }
-    }
-}
-
-class InputSpecTest {
-    private fun spec(ix: ByteArray) = InputSpec(ByteArray(32) { (it + 1).toByte() }, IxMode.Concrete(ix))
-
-    // Header + ix + program id, padded to 8 bytes (serialization.rs:539-541): the padding is where the empty
-    // account pointer array would start.
-    @Test
-    fun sizeIsPadded() {
-        assertEquals(48, spec(ByteArray(0)).size)
-        assertEquals(56, spec(ByteArray(1)).size)
-        assertEquals(56, spec(ByteArray(8)).size)
-        assertEquals(64, spec(ByteArray(9)).size)
-    }
-
-    // Account count 0, ix length, ix bytes skipped, program id after ix, zero padding.
-    @Test
-    fun layoutBytes() {
-        val s = spec(ByteArray(3) { 0x55 })
-        val bytes = s.layoutBytes()
-        assertEquals(16, s.ixOffset)
-        assertEquals(19, s.programIdOffset)
-        assertContentEquals(ByteArray(8), bytes.copyOfRange(0, 8))
-        assertContentEquals(byteArrayOf(3, 0, 0, 0, 0, 0, 0, 0), bytes.copyOfRange(8, 16))
-        assertContentEquals(ByteArray(3), bytes.copyOfRange(16, 19), "ix bytes are not layout")
-        assertContentEquals(s.programId, bytes.copyOfRange(19, 51))
-        assertContentEquals(ByteArray(5), bytes.copyOfRange(51, 56))
-        assertEquals(listOf(16, 17, 18), (0 until s.size).filter { s.isIx(it) })
-    }
-
-    @Test
-    fun symbolicIxHasTheSameLayout() {
-        val concrete = spec(ByteArray(5))
-        val symbolic = InputSpec(concrete.programId, IxMode.Symbolic(5))
-        assertEquals(concrete.size, symbolic.size)
-        assertContentEquals(concrete.layoutBytes(), symbolic.layoutBytes())
-    }
-
-    @Test
-    fun base58() {
-        assertContentEquals(ByteArray(32), decodeBase58("11111111111111111111111111111111"))
-        // Program id of the asm examples (tests/examples/asm/*.json), decoded independently.
-        val expected = "02879ec7db2452f36ecb30409edc8f2bfc63cadbab47a073fbfe440000000000"
-            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-        assertContentEquals(expected, decodeBase58("Asm1111111111111111111111111111111111111111"))
-        assertFailsWith<IllegalArgumentException> { decodeBase58("0") }
     }
 }

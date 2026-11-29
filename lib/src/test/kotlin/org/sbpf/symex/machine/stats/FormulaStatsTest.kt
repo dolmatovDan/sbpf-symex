@@ -21,8 +21,8 @@ import org.sbpf.symex.machine.branchingProgram
 import org.sbpf.symex.machine.check
 import org.sbpf.symex.machine.imm
 import org.sbpf.symex.machine.load
+import org.sbpf.symex.machine.memory.BytesMode
 import org.sbpf.symex.machine.memory.InputSpec
-import org.sbpf.symex.machine.memory.IxMode
 import org.sbpf.symex.machine.reg
 import org.sbpf.symex.machine.store
 import org.sbpf.symex.machine.storesThenSymbolicLoad
@@ -75,7 +75,7 @@ class FormulaStatsTest {
         assertEquals(100_001, FormulaWalker().depth(expr))
     }
 
-    private val ix8 = InputSpec(ByteArray(32), IxMode.Symbolic(8))
+    private val ix8 = InputSpec(ByteArray(32), BytesMode.Symbolic(8))
 
     private fun measure(ir: IrModule): RunStats =
         SbpfMachine(ir, input = ix8, statsMode = StatsMode.Full).use { machine ->

@@ -5,6 +5,7 @@ import io.ksmt.sort.KBv8Sort
 import io.ksmt.utils.asExpr
 import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.Width
+import org.sbpf.symex.machine.SbpfContext
 import org.sbpf.symex.machine.SbpfSizeSort
 import org.sbpf.symex.machine.SbpfState
 import org.sbpf.symex.machine.SbpfType
@@ -15,13 +16,17 @@ import org.usvm.UExpr
 import org.usvm.collection.array.UArrayIndexLValue
 import org.usvm.collection.array.UArrayRegion
 import org.usvm.collection.array.UArrayRegionId
+import org.usvm.collection.field.UFieldLValue
+import java.math.BigInteger
 
 // Memory of one path (memory-notes.md, 7). All writable VM regions live in one byte array `mem`, an allocated usvm
-// array: an untouched byte reads as 0, which is what the stack and the heap need. The instruction data is copied
-// into it from `input0`, an input array whose untouched bytes are fresh symbols; the rest of the input region (the
-// layout) is written as constants. rodata is never written, so it stays in its own array `ro`: a symbolic load
-// takes it from there, a constant one reads the ByteArray directly. The array index is the 32-bit key of
-// MemoryLayout, so a constant address resolves through the update log without the solver.
+// array: an untouched byte reads as 0, which is what the stack and the heap need. The instruction data and the data
+// of every account are copied into it from `input0`, an input array whose untouched bytes are fresh symbols; the
+// account fields is_signer, key and lamports are input symbols of their own (fields of a static object per account),
+// written into `mem` byte by byte; the rest of the input region (the layout) is written as constants. rodata is never
+// written, so it stays in its own array `ro`: a symbolic load takes it from there, a constant one reads the ByteArray
+// directly. The array index is the 32-bit key of MemoryLayout, so a constant address resolves through the update log
+// without the solver.
 class SbpfMemoryModel(
     val layout: MemoryLayout,
     // rodata is immutable: a load from a constant address takes the byte from here, not from an array.
@@ -31,7 +36,16 @@ class SbpfMemoryModel(
     val input0: UConcreteHeapRef,
     // rodata as an array, indexed by the offset inside the region: for loads by a symbolic address.
     val ro: UConcreteHeapRef,
+    // Per input entry: the static object whose fields are the account's input symbols; null for a duplicate.
+    val accounts: List<UConcreteHeapRef?>,
 )
+
+// Account fields read as input symbols, with their width in bits.
+enum class AccountField(val bits: Int) {
+    IsSigner(8),
+    Key(256),
+    Lamports(64),
+}
 
 typealias ByteExpr = UExpr<KBv8Sort>
 
@@ -40,22 +54,45 @@ private typealias ByteRegion = UArrayRegion<SbpfType, KBv8Sort, SbpfSizeSort>
 val SbpfState.memoryModel: SbpfMemoryModel
     get() = requireNotNull(memoryModelOrNull) { "memory is not initialized" }
 
-// Sets up the memory of the initial state: allocates the arrays, copies the instruction data from input0 into the
-// input region as one ranged update, fills ro with rodata, writes the non-zero layout bytes (mem is zero already)
-// and, for concrete instruction data, constrains its bytes to the given ones.
-// The static reference of input0 is what makes usvm read it as an input array (mapWithStaticAsSymbolic).
+// Sets up the memory of the initial state: allocates the arrays, copies the instruction data and the account data
+// from input0 into the input region (one ranged update per byte string), writes the account field symbols, fills ro
+// with rodata, writes the non-zero layout bytes (mem is zero already) and constrains the inputs: known values of
+// concrete bytes and fields, is_signer is 0 or 1, keys of distinct accounts differ.
+// Static references are what make usvm read input0 and the account fields as inputs (mapWithStaticAsSymbolic).
 fun SbpfState.initializeMemory(module: IrModule, input: InputSpec, heapSize: ULong) = with(ctx) {
-    val layout = MemoryLayout(module.sbpfVersion, module.roRegion, input.size.toULong(), heapSize)
+    val inputLayout = input.layout
+    val layout = MemoryLayout(module.sbpfVersion, module.roRegion, input, heapSize)
     val mem = memory.allocConcrete(SbpfType)
     val input0 = memory.allocStatic(SbpfType)
     val ro = memory.allocConcrete(SbpfType)
-    memoryModelOrNull = SbpfMemoryModel(layout, module.roRegion.data, mem, input0, ro)
+    val accounts = input.entries.map { if (it is InputEntry.Account) memory.allocStatic(SbpfType) else null }
+    memoryModelOrNull = SbpfMemoryModel(layout, module.roRegion.data, mem, input0, ro, accounts)
 
-    val inputKey = key(layout.input.start)
-    if (input.ix.length > 0) {
-        updateByteRegion { region ->
-            copyInto(region, input0, input.ixOffset, inputKey + input.ixOffset, input.ix.length)
+    val inputKey = key(MM_INPUT_START)
+    for (range in inputLayout.inputRanges) {
+        if (range.isEmpty()) continue
+        updateByteRegion { region -> copyInto(region, input0, range.first, inputKey + range.first, range.count()) }
+    }
+    constrainBytes(input.ix, inputLayout.ixOffset)
+    val keys = mutableListOf<UExpr<UBvSort>>()
+    for (laid in inputLayout.accounts) {
+        val account = laid.account
+        val isSigner = writeField(laid.entry, AccountField.IsSigner, laid.flags + 1)
+        val key = writeField(laid.entry, AccountField.Key, laid.key)
+        val lamports = writeField(laid.entry, AccountField.Lamports, laid.lamports)
+        // The serializer writes the flag as 0 or 1: other byte values would give paths no run can take.
+        pathConstraints += mkBvUnsignedLessOrEqualExpr(isSigner, mkBv(1, bv8Sort))
+        (account.isSigner as? Field.Concrete)?.let {
+            pathConstraints += mkEq(isSigner, mkBv(if (it.value) 1 else 0, bv8Sort))
         }
+        (account.key as? Field.Concrete)?.let { pathConstraints += mkEq(key, pubkeyValue(it.value)) }
+        (account.lamports as? Field.Concrete)?.let {
+            pathConstraints += mkEq(lamports, mkBv(it.value.toLong(), bv64Sort))
+        }
+        constrainBytes(account.data, laid.data)
+        // Equal keys would make the entries one account, a duplicate: another layout.
+        keys.forEach { other -> pathConstraints += mkNot(mkEq(other, key)) }
+        keys += key
     }
     // One update node per byte (usvm's initializedArray), built once and shared by every path.
     if (module.roRegion.data.isNotEmpty()) {
@@ -71,16 +108,48 @@ fun SbpfState.initializeMemory(module: IrModule, input: InputSpec, heapSize: ULo
             )
         }
     }
-    val layoutBytes = input.layoutBytes()
+    val layoutBytes = inputLayout.layoutBytes()
     for (offset in layoutBytes.indices) {
-        if (input.isIx(offset) || layoutBytes[offset] == 0.toByte()) continue
+        if (layoutBytes[offset] == 0.toByte() || !inputLayout.isKnown(offset)) continue
         memory.write(memLValue(mkBv(inputKey + offset)), mkBv(layoutBytes[offset]), trueExpr)
     }
-    val ix = input.ix
-    if (ix is IxMode.Concrete) {
-        ix.bytes.forEachIndexed { i, byte ->
-            pathConstraints += mkEq(memory.read(inputLValue(input.ixOffset + i)), mkBv(byte))
-        }
+}
+
+// The input symbol of a field of the account at input entry `entry` (a full one).
+fun SbpfState.accountField(entry: Int, field: AccountField): UExpr<UBvSort> {
+    val ref = requireNotNull(memoryModel.accounts[entry]) { "entry $entry is a duplicate" }
+    return memory.read(UFieldLValue(ctx.mkBvSort(field.bits.toUInt()), ref, field))
+}
+
+// The byte at offset in the input region as it is now (in mem).
+fun SbpfState.inputByte(offset: Int): ByteExpr = memory.read(memLValue(ctx.mkBv(key(MM_INPUT_START) + offset)))
+
+// `size` bytes at offset in the input region as they are now, as one little-endian value.
+fun SbpfState.inputValue(offset: Int, size: Int): UExpr<UBvSort> = concatBytes(List(size) { inputByte(offset + it) })
+
+// The byte at offset in the input region before the run, for the byte strings that come from input0 (instruction
+// data, account data): input0 is never written.
+fun SbpfState.initialInputByte(offset: Int): ByteExpr = memory.read(inputLValue(offset))
+
+// A public key (a key or an owner) as the 256-bit value the key field holds: the byte at the lowest address is the
+// least significant.
+fun SbpfContext.pubkeyValue(bytes: ByteArray): UExpr<UBvSort> =
+    mkBv(BigInteger(1, bytes.reversedArray()), mkBvSort(AccountField.Key.bits.toUInt()))
+
+// Writes the field symbol into the input region at offset, byte by byte (little-endian), and returns it.
+private fun SbpfState.writeField(entry: Int, field: AccountField, offset: Int): UExpr<UBvSort> {
+    val value = accountField(entry, field)
+    for (k in 0 until field.bits / 8) {
+        memory.write(memLValue(ctx.mkBv(key(MM_INPUT_START) + offset + k)), byteOf(value, k), ctx.trueExpr)
+    }
+    return value
+}
+
+// Concrete bytes of a byte string that starts at offset in the input constrain input0 there.
+private fun SbpfState.constrainBytes(bytes: BytesMode, offset: Int) {
+    if (bytes !is BytesMode.Concrete) return
+    bytes.bytes.forEachIndexed { i, byte ->
+        pathConstraints += ctx.mkEq(memory.read(inputLValue(offset + i)), ctx.mkBv(byte))
     }
 }
 

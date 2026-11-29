@@ -1,9 +1,12 @@
 package org.sbpf.symex
 
 import org.sbpf.symex.machine.REGISTER_COUNT
+import org.sbpf.symex.machine.memory.decodeBase58
+import org.sbpf.symex.result.AccountResult
 import org.sbpf.symex.result.PathResult
 import org.sbpf.symex.result.PathStatus
 import org.sbpf.symex.runner.Outcome
+import org.sbpf.symex.runner.OutcomeAccount
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
@@ -18,7 +21,8 @@ class CompareTest {
         status: PathStatus = PathStatus.Success,
         error: String? = null,
         trace: List<List<ULong>> = this.trace,
-    ) = PathResult(status, error, registers, trace)
+        accounts: List<AccountResult> = emptyList(),
+    ) = PathResult(status, error, detail = null, registers, trace, accounts)
 
     @Test
     fun same() = compareWithRunner(listOf(path()), outcome)
@@ -58,6 +62,28 @@ class CompareTest {
         }
         assertContains(error.message.orEmpty(), "entry 2 (pc 2)")
         assertContains(error.message.orEmpty(), "extra entry at pc 2")
+    }
+
+    @Test
+    fun differentAccounts() {
+        val key = "A1ice11111111111111111111111111111111111111"
+        val owner = "11111111111111111111111111111111"
+        val runner = Outcome(
+            PathStatus.Success,
+            registers = registers + 1uL,
+            trace = trace,
+            accounts = listOf(OutcomeAccount(key, owner, 10uL, "0102", executable = false)),
+        )
+        fun machine(lamports: ULong, data: ByteArray) =
+            path(accounts = listOf(AccountResult(decodeBase58(key), ByteArray(32), lamports, data, executable = false)))
+        compareWithRunner(listOf(machine(10uL, byteArrayOf(1, 2))), runner)
+        fun mismatch(path: PathResult) = assertFailsWith<AssertionError> { compareWithRunner(listOf(path), runner) }
+        val lamports = mismatch(machine(11uL, byteArrayOf(1, 2)))
+        assertContains(lamports.message.orEmpty(), "account 0 ($key) differs: lamports 11, runner 10")
+        val data = mismatch(machine(10uL, byteArrayOf(1, 3)))
+        assertContains(data.message.orEmpty(), "data byte 1 is 0x03, runner has 0x02")
+        val none = mismatch(path())
+        assertContains(none.message.orEmpty(), "0 accounts, runner has 1")
     }
 
     @Test
