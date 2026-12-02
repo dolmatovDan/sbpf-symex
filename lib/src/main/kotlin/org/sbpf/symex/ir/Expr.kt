@@ -8,7 +8,8 @@ enum class Width(val bits: Int) {
     W8(8),
     W16(16),
     W32(32),
-    W64(64);
+    W64(64),
+    ;
 
     val mask: ULong get() = ULong.MAX_VALUE shr (64 - bits)
 
@@ -31,7 +32,8 @@ enum class BinOp {
     @SerialName("urem") Urem,
     @SerialName("shl") Shl,
     @SerialName("lshr") Lshr,
-    @SerialName("ashr") Ashr;
+    @SerialName("ashr") Ashr,
+    ;
 
     val irName: String get() = serializer().descriptor.getElementName(ordinal)
 }
@@ -39,7 +41,8 @@ enum class BinOp {
 @Serializable
 enum class UnOp {
     @SerialName("neg") Neg,
-    @SerialName("bswap") Bswap;
+    @SerialName("bswap") Bswap,
+    ;
 
     val irName: String get() = serializer().descriptor.getElementName(ordinal)
 }
@@ -48,7 +51,8 @@ enum class UnOp {
 enum class ExtOp {
     @SerialName("zext") Zext,
     @SerialName("sext") Sext,
-    @SerialName("trunc") Trunc;
+    @SerialName("trunc") Trunc,
+    ;
 
     val irName: String get() = serializer().descriptor.getElementName(ordinal)
 }
@@ -64,7 +68,8 @@ enum class CmpOp {
     @SerialName("slt") Slt,
     @SerialName("sle") Sle,
     @SerialName("sgt") Sgt,
-    @SerialName("sge") Sge;
+    @SerialName("sge") Sge,
+    ;
 
     val irName: String get() = serializer().descriptor.getElementName(ordinal)
 }

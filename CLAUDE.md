@@ -17,12 +17,15 @@ README.md (in Russian) is the main design doc and roadmap ("План" checklist)
 ./gradlew :lib:test --tests 'org.sbpf.symex.DiffTest'                  # differential tests vs. runner
 ./gradlew :lib:dependencyInsight --dependency ksmt-core                # check KSMT version wasn't bumped
 ./gradlew bench                                   # metrics benchmarks -> lib/build/metrics/*.json
+./gradlew ktlintFormat                            # fix formatting
+./gradlew ktlintCheck detektMain detektTest       # linters (also part of check/build)
 ```
 
 - `test` depends on `buildSbpfLift`, which runs `cargo build --release -p sbpf-lift-cli` in `../sbpf-ir` (override path with `-PsbpfIr=<path>`, relative to repo root). So tests need Rust and the sibling `sbpf-ir` checkout; its version is not pinned.
 - The sbpf-lift binary, `sbpf-ir/tests/examples` and `sbpf-ir/tests/programs/bin` are declared test inputs, so changing the lifter re-runs tests.
 - `bench` runs only tests tagged `bench` (`test` excludes them, so `build` and CI skip them) and, unlike `test`, does not depend on `buildSbpfLift`: its workloads are built in Kotlin.
-- CI (`.github/workflows/ci.yml`) checks out `sbpf-ir` main next to this repo and runs `./gradlew build`.
+- CI (`.github/workflows/ci.yml`) checks out `sbpf-ir` main next to this repo, runs the linters (fast, before the sbpf-lift build), then `./gradlew build`.
+- Linters fail the build: Kotlin `allWarningsAsErrors`, ktlint (`.editorconfig`: `intellij_idea` style, 120 columns, annotation/class-signature rules off), detekt 2.x (`detekt.yml` on top of the default, modeled on usvm's; `check` depends on the type-resolving `detektMain`/`detektTest`). detekt 1.23.x does not run with this Kotlin version. Suppress a finding with `@Suppress("<Rule>")` and a comment saying why.
 
 ## Architecture
 

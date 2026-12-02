@@ -1,0 +1,34 @@
+# On top of detekt's default config (buildUponDefaultConfig), close to usvm's detekt/config.yml.
+config:
+  validation: true
+
+complexity:
+  # As usvm: these grow naturally in an interpreter over a closed set of IR kinds.
+  LongParameterList:
+    active: false
+  TooManyFunctions:
+    active: false
+  CyclomaticComplexMethod:
+    active: false
+  ComplexCondition:
+    allowedConditions: 6
+  LongMethod:
+    allowedLines: 100
+
+style:
+  # Bit widths, byte counts and ABI offsets are the vocabulary of a VM model; naming every 8 and 64 hurts reading.
+  MagicNumber:
+    active: false
+  ReturnCount:
+    active: false
+  MaxLineLength:
+    maxLineLength: 120
+  ForbiddenMethodCall:
+    active: true
+    # Tests and benchmarks may print their reports.
+    excludes: ['**/test/**']
+    methods:
+      - reason: 'Library code reports through results and stats, not stdout.'
+        value: 'kotlin.io.println'
+      - reason: 'Library code reports through results and stats, not stdout.'
+        value: 'kotlin.io.print'

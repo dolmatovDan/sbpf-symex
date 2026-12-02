@@ -9,11 +9,9 @@ import org.usvm.UExpr
 // without the width in the type; widths are checked with require.
 class SbpfContext(components: SbpfComponents) : UContext<SbpfSizeSort>(components) {
     // KSMT takes "how many bits to add", not the resulting width.
-    fun zextTo(width: Width, x: UExpr<UBvSort>): UExpr<UBvSort> =
-        mkBvZeroExtensionExpr(extension(width, x), x)
+    fun zextTo(width: Width, x: UExpr<UBvSort>): UExpr<UBvSort> = mkBvZeroExtensionExpr(extension(width, x), x)
 
-    fun sextTo(width: Width, x: UExpr<UBvSort>): UExpr<UBvSort> =
-        mkBvSignExtensionExpr(extension(width, x), x)
+    fun sextTo(width: Width, x: UExpr<UBvSort>): UExpr<UBvSort> = mkBvSignExtensionExpr(extension(width, x), x)
 
     // KSMT takes the index of the high bit, not the width.
     fun truncTo(width: Width, x: UExpr<UBvSort>): UExpr<UBvSort> {

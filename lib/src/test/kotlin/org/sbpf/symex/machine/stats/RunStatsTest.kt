@@ -48,11 +48,7 @@ class RunStatsTest {
         ),
     )
 
-    private fun measure(
-        ir: IrModule,
-        mode: StatsMode = StatsMode.Time,
-        input: InputSpec = InputSpec.EMPTY,
-    ): RunStats {
+    private fun measure(ir: IrModule, mode: StatsMode = StatsMode.Time, input: InputSpec = InputSpec.EMPTY): RunStats {
         val options = SbpfMachine.defaultOptions.copy(loopIterationLimit = loopLimit)
         return SbpfMachine(ir, options, input = input, statsMode = mode).use { machine ->
             machine.analyze()

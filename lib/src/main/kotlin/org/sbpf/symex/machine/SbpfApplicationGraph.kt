@@ -7,8 +7,8 @@ import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.Step
 import org.usvm.statistics.ApplicationGraph
 
-// A step is a statement or a block exit. A statement's successor is the next step of its block; an exit's successors are
-// the first steps of the blocks it leads to. Steps are plain classes, so keys are by identity.
+// A step is a statement or a block exit. A statement's successor is the next step of its block; an exit's successors
+// are the first steps of the blocks it leads to. Steps are plain classes, so keys are by identity.
 class SbpfApplicationGraph(module: IrModule) : ApplicationGraph<IrFunction, Step> {
     private val blocks = module.functions.flatMap { it.blocks }.associateBy { it.start }
     private val functions = module.functions.associateBy { it.entry }

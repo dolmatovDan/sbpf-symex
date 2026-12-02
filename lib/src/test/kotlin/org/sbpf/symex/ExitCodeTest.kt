@@ -5,6 +5,7 @@ import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.TestFactory
 import org.sbpf.symex.machine.SbpfMachine
 import org.sbpf.symex.runner.SbpfRunner
+import java.util.Locale
 import kotlin.test.assertEquals
 
 // The names of nonzero exit codes against the runner: every builtin error (its number shifted left by 32), Custom(0)
@@ -25,7 +26,7 @@ class ExitCodeTest {
             DynamicTest.dynamicTest("r0 = 0x${code.toString(16)}") {
                 // Op 0 and the code in little-endian.
                 val bytes = (0 until 8).map { ((code shr (8 * it)) and 0xFFuL).toInt() }
-                val ix = "00" + bytes.joinToString("") { "%02x".format(it) }
+                val ix = "00" + bytes.joinToString("") { "%02x".format(Locale.ROOT, it) }
                 val overrides = mapOf("instruction_data" to JsonPrimitive(ix))
                 val input = runner.inputOf(template, overrides)
                 val path = SbpfMachine(module, input = input).use { it.results() }.single()

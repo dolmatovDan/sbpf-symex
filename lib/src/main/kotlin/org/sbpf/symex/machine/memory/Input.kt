@@ -194,7 +194,8 @@ class InputLayout(private val spec: InputSpec) {
     fun isKnown(offset: Int): Boolean {
         if (inputRanges.any { offset in it }) return false
         val laid = entries.firstOrNull { offset >= it.start && offset < it.end } as? AccountEntry ?: return true
-        val symbol = offset == laid.flags + 1 || offset in laid.key until laid.owner ||
+        val symbol = offset == laid.flags + 1 ||
+            offset in laid.key until laid.owner ||
             offset in laid.lamports until laid.dataLen
         return !symbol
     }

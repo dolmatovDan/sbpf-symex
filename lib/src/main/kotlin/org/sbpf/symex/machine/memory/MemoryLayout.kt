@@ -73,10 +73,9 @@ class MemoryRegion(val kind: RegionKind, val start: ULong, val size: ULong, val 
     // Exclusive end; never overflows thanks to the slot check above.
     val end: ULong get() = start + size
 
-    // Whether the access [addr, addr + n) lies inside the region. Written as addr <= end - n rather than addr + n <= end:
-    // an addr near 2^64 would wrap around and pass.
-    fun contains(addr: ULong, n: Int): Boolean =
-        n.toULong() <= size && addr >= start && addr <= end - n.toULong()
+    // Whether the access [addr, addr + n) lies inside the region. Written as addr <= end - n rather than
+    // addr + n <= end: an addr near 2^64 would wrap around and pass.
+    fun contains(addr: ULong, n: Int): Boolean = n.toULong() <= size && addr >= start && addr <= end - n.toULong()
 
     // The same as a formula over a symbolic address; n must fit the region (callers filter on n <= size).
     fun contains(ctx: SbpfContext, addr: UExpr<UBvSort>, n: Int): UBoolExpr = with(ctx) {
@@ -160,12 +159,8 @@ class MemoryLayout(
 
     // The region holding the whole access [addr, addr + n), or null: an AccessViolation. A store needs a writable
     // region. Regions do not overlap, so the first match is the only one. filter narrows the regions considered.
-    fun findRegion(
-        addr: ULong,
-        n: Int,
-        store: Boolean,
-        filter: (MemoryRegion) -> Boolean = { true },
-    ): MemoryRegion? = regions.firstOrNull { filter(it) && it.contains(addr, n) && (it.writable || !store) }
+    fun findRegion(addr: ULong, n: Int, store: Boolean, filter: (MemoryRegion) -> Boolean = { true }): MemoryRegion? =
+        regions.firstOrNull { filter(it) && it.contains(addr, n) && (it.writable || !store) }
 
     // The entry of the full account whose address space [data, data + data_len + 10240) holds the whole access
     // [addr, addr + n), or null. The runtime names an access violation there after the account (vm.rs:393-440).
@@ -243,10 +238,9 @@ fun MemoryLayout.accessCondition(
     n: Int,
     store: Boolean,
     filter: (MemoryRegion) -> Boolean = { true },
-): UBoolExpr =
-    with(ctx) {
-        val cases = regions
-            .filter { filter(it) && n.toULong() <= it.size && (it.writable || !store) }
-            .map { it.contains(ctx, addr, n) }
-        if (cases.isEmpty()) falseExpr else mkOr(cases)
-    }
+): UBoolExpr = with(ctx) {
+    val cases = regions
+        .filter { filter(it) && n.toULong() <= it.size && (it.writable || !store) }
+        .map { it.contains(ctx, addr, n) }
+    if (cases.isEmpty()) falseExpr else mkOr(cases)
+}

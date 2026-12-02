@@ -101,7 +101,8 @@ class MemoryLayoutTest {
         assertSame(input, l.findRegion(input.start, 8, store = true))
     }
 
-    // An empty rodata (as in hand-built IR) makes address 0 an AccessViolation in v3, where the slot is otherwise rodata.
+    // An empty rodata (as in hand-built IR) makes address 0 an AccessViolation in v3, where the slot is otherwise
+    // rodata.
     @Test
     fun emptyRodata() {
         val l = layout(rodata = 0)
@@ -218,10 +219,12 @@ class MemoryLayoutTest {
     fun accessConditionAgreesWithFindRegion() {
         val l = layout(rodata = 16, input = withAccounts)
         SbpfContext(SbpfComponents(UMachineOptions())).use { ctx ->
-            for (region in l.regions) for (n in listOf(1, 2, 4, 8)) for (store in listOf(false, true)) {
+            val accesses = l.regions.flatMap { region ->
+                listOf(1, 2, 4, 8).flatMap { n -> listOf(false, true).map { store -> Triple(region, n, store) } }
+            }
+            for ((region, n, store) in accesses) {
                 val last = region.end - n.toULong()
-                val probes = listOf(region.start - 1uL, region.start, last, last + 1uL)
-                for (addr in probes) {
+                for (addr in listOf(region.start - 1uL, region.start, last, last + 1uL)) {
                     val condition = l.accessCondition(ctx, ctx.mkBv(addr.toLong(), 64u), n, store)
                     check(condition == ctx.trueExpr || condition == ctx.falseExpr) { "not folded: $condition" }
                     val expected = l.findRegion(addr, n, store) != null

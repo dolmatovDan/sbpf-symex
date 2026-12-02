@@ -51,6 +51,7 @@ private class AccountState(state: SbpfState, laid: InputLayout.AccountEntry, pro
     val dataLenAfter = state.inputValue(laid.dataLen, 8)
     val ownerBefore: UExpr<UBvSort> = state.ctx.pubkeyValue(spec.owner)
     val ownerAfter = state.inputValue(laid.owner, InputSpec.PUBKEY_SIZE)
+
     // Needed only for an account the program may reassign: reading the whole data on every exit would be wasted.
     val dataZero: UBoolExpr by lazy {
         with(state.ctx) {

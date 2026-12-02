@@ -18,6 +18,8 @@ import org.usvm.model.UModelBase
 import org.usvm.targets.UTarget
 import org.usvm.targets.UTargetsSet
 
+// Base of the machine's targets for usvm generics; no target kinds exist yet.
+@Suppress("AbstractClassCanBeConcreteClass")
 abstract class SbpfTarget(location: Step) : UTarget<Step, SbpfTarget>(location)
 
 // Registers r0–r10 live in memory.stack frames (sbpf-ir/docs/ir.md, "call and return").
@@ -50,7 +52,8 @@ class SbpfState(
     forkPoints,
     targets,
 ) {
-    // Both sides get a new ownership token: with the old one the original would mutate in place nodes shared with the copy.
+    // Both sides get a new ownership token: with the old one the original would mutate in place nodes shared with the
+    // copy.
     // The original's token is also updated in the state itself, as in JcState (SampleState lacks this): on rollback
     // of a failed fork StateForker restores state.ownership to the path constraints.
     override fun clone(newConstraints: UPathConstraints<SbpfType>?): SbpfState {

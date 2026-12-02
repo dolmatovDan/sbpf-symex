@@ -202,7 +202,13 @@ class SbpfStats(val mode: StatsMode) {
             queries = QueryStats(queries, trivialQueries, queryResults.toMap(), queryNanos),
             smt = SmtStats(smtChecks, smtResults.toMap(), smtNanos),
             memory = MemoryStats(
-                constLoads, symbolicLoads, constStores, symbolicStores, memoryNanos, memorySolverNanos, memoryWalkNanos,
+                constLoads,
+                symbolicLoads,
+                constStores,
+                symbolicStores,
+                memoryNanos,
+                memorySolverNanos,
+                memoryWalkNanos,
             ),
             formulas = walker?.let {
                 FormulaStats(

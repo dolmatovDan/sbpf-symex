@@ -10,7 +10,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
 
-// A KSMT/usvm version mismatch shows up only at runtime (NoSuchMethodError), so dependencies are checked by calling them.
+// A KSMT/usvm version mismatch shows up only at runtime (NoSuchMethodError), so dependencies are checked by calling
+// them.
 class DependenciesTest {
     @Test
     fun yicesSolvesBitVectorFormula() = KContext().use { ctx ->

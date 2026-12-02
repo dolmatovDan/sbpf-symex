@@ -1,3 +1,6 @@
+// The file holds loop detection, not only the Loop class.
+@file:Suppress("MatchingDeclarationName", "ktlint:standard:filename")
+
 package org.sbpf.symex.machine
 
 import org.sbpf.symex.ir.Exit

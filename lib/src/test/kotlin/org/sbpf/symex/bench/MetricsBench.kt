@@ -22,6 +22,7 @@ import org.sbpf.symex.machine.storesThenSymbolicLoad
 import org.sbpf.symex.result.RunStats
 import org.usvm.UMachineOptions
 import java.nio.file.Path
+import java.util.Locale
 import kotlin.io.path.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteExisting
@@ -128,6 +129,7 @@ class MetricsBench {
         val format = "%-17s n=%-4d median %7.2f ms  paths %-3d queries %-4d smt %-4d (%6.2f ms, unknown %d)  " +
             "mem sym %-4d  log max %-4d  depth max %d"
         return format.format(
+            Locale.ROOT,
             report.workload,
             report.n,
             report.medianRunNanos / 1e6,

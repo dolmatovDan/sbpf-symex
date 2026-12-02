@@ -213,18 +213,17 @@ private fun SbpfState.copyInto(
     srcIdx: Int,
     dstKey: Int,
     size: Int,
-): ByteRegion =
-    region.memcpy(
-        srcRef = source,
-        dstRef = memoryModel.mem,
-        type = SbpfType,
-        elementSort = ctx.bv8Sort,
-        fromSrcIdx = ctx.mkBv(srcIdx),
-        fromDstIdx = ctx.mkBv(dstKey),
-        toDstIdx = ctx.mkBv(dstKey + size - 1),
-        operationGuard = ctx.trueExpr,
-        ownership = memory.ownership,
-    )
+): ByteRegion = region.memcpy(
+    srcRef = source,
+    dstRef = memoryModel.mem,
+    type = SbpfType,
+    elementSort = ctx.bv8Sort,
+    fromSrcIdx = ctx.mkBv(srcIdx),
+    fromDstIdx = ctx.mkBv(dstKey),
+    toDstIdx = ctx.mkBv(dstKey + size - 1),
+    operationGuard = ctx.trueExpr,
+    ownership = memory.ownership,
+)
 
 // Replaces the byte array region (all arrays of SbpfType × bv8 live in it) with update applied.
 private fun SbpfState.updateByteRegion(update: SbpfState.(ByteRegion) -> ByteRegion) {
@@ -242,9 +241,8 @@ private fun SbpfState.byteOf(value: UExpr<UBvSort>, k: Int): ByteExpr =
     ctx.mkBvExtractExpr(8 * k + 7, 8 * k, value).asExpr(ctx.bv8Sort)
 
 // Little-endian: the byte at the lowest address is the least significant.
-private fun SbpfState.concatBytes(bytes: List<ByteExpr>): UExpr<UBvSort> =
-    mergedExtract(bytes)
-        ?: bytes.drop(1).fold(bytes.first() as UExpr<UBvSort>) { acc, byte -> ctx.mkBvConcatExpr(byte, acc) }
+private fun SbpfState.concatBytes(bytes: List<ByteExpr>): UExpr<UBvSort> = mergedExtract(bytes)
+    ?: bytes.drop(1).fold(bytes.first().asExpr(ctx.mkBvSort(8u))) { acc, byte -> ctx.mkBvConcatExpr(byte, acc) }
 
 // Bytes stored by storeConst are extract(8k+7, 8k, v) terms; read back, adjacent ones fold into one extract of v
 // (the whole v when it is read entirely). KSMT does this only in its full rewriter, not when a term is built, so

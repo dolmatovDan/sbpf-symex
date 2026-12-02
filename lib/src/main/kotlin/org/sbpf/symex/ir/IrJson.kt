@@ -97,12 +97,11 @@ private fun fail(message: String): Nothing = throw SerializationException(messag
 private val hexFormat = HexFormat { number.prefix = "0x" }
 
 // 64-bit numbers in IR are "0x…" strings. Unlike toULong(16), hexToULong rejects "+5" and non-ASCII digits.
-private fun parseHex(text: String): ULong =
-    try {
-        text.hexToULong(hexFormat)
-    } catch (e: NumberFormatException) {
-        fail("expected 0x…, got \"$text\": ${e.message}")
-    }
+private fun parseHex(text: String): ULong = try {
+    text.hexToULong(hexFormat)
+} catch (e: NumberFormatException) {
+    fail("expected 0x…, got \"$text\": ${e.message}")
+}
 
 internal object HexULongSerializer : KSerializer<ULong> {
     override val descriptor = PrimitiveSerialDescriptor("org.sbpf.symex.ir.HexULong", PrimitiveKind.STRING)

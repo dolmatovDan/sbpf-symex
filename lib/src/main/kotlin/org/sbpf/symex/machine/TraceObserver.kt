@@ -7,7 +7,8 @@ import org.sbpf.symex.ir.Stmt
 import org.usvm.UExpr
 import org.usvm.statistics.UMachineObserver
 
-// Registers r0–r10 before the instruction at this pc. Formulas, not numbers: evaluated in the model at the end of the path.
+// Registers r0–r10 before the instruction at this pc. Formulas, not numbers: evaluated in the model at the end of the
+// path.
 class TraceEntry(val pc: Int, val registers: List<UExpr<KBv64Sort>>)
 
 // Trace as in the runner (sbpf-ir/docs/runner.md): one entry per instruction, holding the state before it.

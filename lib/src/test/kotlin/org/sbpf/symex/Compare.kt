@@ -8,6 +8,7 @@ import org.sbpf.symex.result.PathResult
 import org.sbpf.symex.result.PathStatus
 import org.sbpf.symex.runner.Outcome
 import org.sbpf.symex.runner.OutcomeAccount
+import java.util.Locale
 import kotlin.test.assertEquals
 import kotlin.test.fail
 
@@ -54,7 +55,7 @@ private fun firstAccountDifference(expected: List<OutcomeAccount>, actual: List<
 private fun dataDifference(expected: ByteArray, actual: ByteArray): String? {
     if (expected.size != actual.size) return "data of ${actual.size} bytes, runner has ${expected.size}"
     val offset = expected.indices.firstOrNull { expected[it] != actual[it] } ?: return null
-    return "data byte $offset is 0x%02x, runner has 0x%02x".format(actual[offset], expected[offset])
+    return "data byte $offset is 0x%02x, runner has 0x%02x".format(Locale.ROOT, actual[offset], expected[offset])
 }
 
 // The first mismatching trace entry, where the error starts; null if the traces match.

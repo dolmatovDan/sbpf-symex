@@ -210,7 +210,8 @@ class SbpfInterpreter(
 
     private fun visitAssign(scope: SbpfStepScope, stmt: Stmt.Assign) {
         val value = scope.calcOnState { translator().bv(stmt.value) }
-        // writeRegister does not check the sort: without this check the error would surface on read, at an unrelated pc.
+        // writeRegister does not check the sort: without this check the error would surface on read, at an unrelated
+        // pc.
         require(value.sort == ctx.bv64Sort) { "pc ${stmt.pc}: assign of ${value.bits} bits to r${stmt.dst}" }
         val next = graph.successors(stmt).single()
         scope.doWithState {
@@ -231,7 +232,8 @@ class SbpfInterpreter(
         )
     }
 
-    // Each side moves to its own block inside its fork block: code after fork does not know which side the original took.
+    // Each side moves to its own block inside its fork block: code after fork does not know which side the original
+    // took.
     // With known inputs the condition is a constant, and only one side is taken.
     private fun visitBranch(scope: SbpfStepScope, exit: Exit.Branch) {
         val thenStep = graph.blockEntry(exit.thenTarget)

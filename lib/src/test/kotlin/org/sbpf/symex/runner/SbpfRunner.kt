@@ -41,17 +41,14 @@ class SbpfRunner(sbpfIr: Path) {
         parseIr(execute("lift", program.toString()), Json(IrJson) { ignoreUnknownKeys = false })
 
     // overrides replace fields of the example (e.g. instruction_data), so that a test can vary one example.
-    fun run(
-        example: Path,
-        version: Int,
-        overrides: Map<String, JsonElement> = emptyMap(),
-    ): Outcome = withTempDir { dir ->
-        // Paths in an example are relative to its file, but the copy lives in another directory.
-        val program = JsonPrimitive(programOf(example, version).toString())
-        val copy = JsonObject(readExample(example) + overrides + ("program" to program))
-        val file = dir.resolve(example.fileName).apply { writeText(copy.toString()) }
-        OutcomeJson.decodeFromString<Outcome>(execute("run", file.toString(), "--registers", "--trace"))
-    }
+    fun run(example: Path, version: Int, overrides: Map<String, JsonElement> = emptyMap()): Outcome =
+        withTempDir { dir ->
+            // Paths in an example are relative to its file, but the copy lives in another directory.
+            val program = JsonPrimitive(programOf(example, version).toString())
+            val copy = JsonObject(readExample(example) + overrides + ("program" to program))
+            val file = dir.resolve(example.fileName).apply { writeText(copy.toString()) }
+            OutcomeJson.decodeFromString<Outcome>(execute("run", file.toString(), "--registers", "--trace"))
+        }
 
     // sBPF versions the example runs on: an example on .v0.so is built for v0 and v3, one on .v3.so only for v3
     // (jmp32 exists only in v3).
@@ -78,7 +75,7 @@ class SbpfRunner(sbpfIr: Path) {
                     key = Field.Concrete(decodeBase58(key)),
                     owner = decodeBase58(account.getValue("owner").jsonPrimitive.content),
                     lamports = Field.Concrete(account.getValue("lamports").jsonPrimitive.content.toULong()),
-                    data = BytesMode.Concrete(decodeHex(account["data"]?.jsonPrimitive?.content ?: "")),
+                    data = BytesMode.Concrete(decodeHex(account["data"]?.jsonPrimitive?.content.orEmpty())),
                     isSigner = Field.Concrete(anyFlag(key, "is_signer")),
                     isWritable = anyFlag(key, "is_writable"),
                     executable = flag(account, "executable"),

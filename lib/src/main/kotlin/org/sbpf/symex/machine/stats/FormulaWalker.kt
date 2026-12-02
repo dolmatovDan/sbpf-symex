@@ -63,9 +63,7 @@ internal class FormulaWalker {
                     }
                     null -> {
                         state[expr] = false
-                        for (child in children(expr)) {
-                            if (state[child] == null) stack.addLast(child)
-                        }
+                        children(expr).filterTo(stack) { state[it] == null }
                     }
                 }
             }

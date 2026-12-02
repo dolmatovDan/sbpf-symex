@@ -2,6 +2,8 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
     `java-library`
+    alias(libs.plugins.ktlint)
+    alias(libs.plugins.detekt)
 }
 
 repositories {
@@ -31,6 +33,23 @@ java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(21)
     }
+}
+
+kotlin {
+    compilerOptions {
+        allWarningsAsErrors = true
+    }
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    config.setFrom(rootDir.resolve("detekt.yml"))
+    parallel = true
+}
+
+// check runs only the plain detekt task; detektMain and detektTest also resolve types and find more.
+tasks.named("check") {
+    dependsOn("detektMain", "detektTest")
 }
 
 // Tests compare the machine with the sbpf-ir lifter and runner by running sbpf-lift live. The sbpf-ir version is not

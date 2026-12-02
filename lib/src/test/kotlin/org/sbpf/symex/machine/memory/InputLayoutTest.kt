@@ -90,9 +90,12 @@ class InputLayoutTest {
         val bytes = layout.layoutBytes()
         assertEquals(10344, layout.entries[1].start)
         assertContentEquals(ByteArray(8), bytes.copyOfRange(10344, 10352), "index of the first entry, then zeros")
-        assertEquals(listOf(8, 8, 10352).map { MM_INPUT_START + it.toULong() }, List(3) {
-            u64(bytes, layout.pointersOffset + 8 * it)
-        })
+        assertEquals(
+            listOf(8, 8, 10352).map { MM_INPUT_START + it.toULong() },
+            List(3) {
+                u64(bytes, layout.pointersOffset + 8 * it)
+            },
+        )
         assertEquals(layout.entries[0], layout.accountOf(1))
     }
 

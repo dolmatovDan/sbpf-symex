@@ -28,6 +28,9 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+      # Linters need only the Kotlin compilation, so they fail fast, before the sbpf-lift build.
+      - run: ./gradlew ktlintCheck detektMain detektTest
+        working-directory: sbpf-symex
       # Installs the toolchain from sbpf-ir's rust-toolchain.toml before rust-cache computes its key
       # (rustup show no longer installs it since 1.28).
       - run: rustup toolchain install

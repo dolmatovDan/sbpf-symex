@@ -44,7 +44,22 @@ IR (JSON, sbpf-lift lift)
 
 Тесты запускают лифтер и раннер `sbpf-lift` из соседней папки `../sbpf-ir` (другой путь — `-PsbpfIr=<путь>`, относительный — от корня репозитория). Задача `buildSbpfLift` перед тестами делает `cargo build --release` в `sbpf-ir`, поэтому нужен Rust. Версия `sbpf-ir` не закреплена: берётся то, что лежит в папке.
 
-CI (`.github/workflows/ci.yml`) скачивает `sbpf-ir` (`main`) рядом, ставит Rust из его `rust-toolchain.toml` с кэшем `target/` и запускает `./gradlew build` на JDK 21.
+CI (`.github/workflows/ci.yml`) скачивает `sbpf-ir` (`main`) рядом, ставит Rust из его `rust-toolchain.toml` с кэшем `target/` и запускает `./gradlew build` на JDK 21. Перед этим отдельным шагом идут линтеры: им нужна только компиляция Kotlin, поэтому они падают раньше сборки `sbpf-lift`.
+
+### Линтеры
+
+`./gradlew build` (через `check`) запускает три проверки, каждая валит сборку:
+
+- компилятор Kotlin с `allWarningsAsErrors` — предупреждение считается ошибкой, как в usvm и TSA;
+- ktlint (плагин `org.jlleitschuh.gradle.ktlint`) — форматирование, правила в `.editorconfig`: стиль `intellij_idea`, строка до 120 символов; выключены правила, которые разносят `@SerialName("add") Add,` на отдельные строки и сжимают многострочные конструкторы;
+- detekt 2 (`dev.detekt`; 1.23 не работает с Kotlin новее 2.0) — `detektMain` и `detektTest` с разрешением типов, конфиг `detekt.yml` поверх стандартного, по образцу `usvm/detekt/config.yml`: выключены `MagicNumber` (разрядности и смещения ABI — словарь модели VM), `ReturnCount`, `CyclomaticComplexMethod`, `TooManyFunctions`, `LongParameterList`; `println` запрещён вне тестов.
+
+```sh
+./gradlew ktlintFormat                    # исправить форматирование
+./gradlew ktlintCheck detektMain detektTest
+```
+
+Отчёты — в `lib/build/reports/{ktlint,detekt}/`. Подавление находки — `@Suppress("<правило>")` с комментарием о причине.
 
 ## Метрики прогонов
 
@@ -183,6 +198,7 @@ sbpf-symex/
 - [x] Каталог версий: usvm по хэшу через JitPack, KSMT 0.5.26 + Yices, `kotlinx-serialization-json`, `kotlinx-collections-immutable`; убрать шаблонные `guava` и `commons-math3`
 - [ ] `includeBuild("../usvm")` с `dependencySubstitution` по флагу `-PlocalUsvm` — отложено, причина в «Окружении»
 - [x] CI: сборка и тесты
+- [x] Линтеры: `allWarningsAsErrors`, ktlint, detekt (раздел «Линтеры»)
 
 ### IR в Kotlin
 - [x] Типы IR: `sealed` statement'ы, выходы блока, выражения; обычные `class`, не `data class` (разные места программы — разные ключи)
