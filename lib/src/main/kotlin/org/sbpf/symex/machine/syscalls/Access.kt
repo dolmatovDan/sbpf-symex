@@ -16,19 +16,29 @@ import org.usvm.UExpr
 // On a live path, the entire range has been checked. The region is known only for a constant pointer.
 internal class CheckedRange(val address: UExpr<UBvSort>, val region: MemoryRegion?)
 
-internal fun Syscall.access(address: UExpr<UBvSort>, size: Int): CheckedRange? {
+internal fun Syscall.access(address: UExpr<UBvSort>, size: Int, store: Boolean = false): CheckedRange? {
     val layout = scope.calcOnState { memoryModel.layout }
     val start = address.constant()
-    val violation = SbpfResult.AccessViolation(address, size, store = false)
+    val violation = SbpfResult.AccessViolation(address, size, store)
     if (start != null) {
-        val region = layout.findRegion(start, size, store = false)
+        val region = layout.findRegion(start, size, store)
         if (region != null) return CheckedRange(address, region)
-        scope.doWithState { result = violation }
+        if (store && layout.isGrowth(start, size)) {
+            unsupported("growing account data")
+        } else {
+            scope.doWithState { result = violation }
+        }
         return null
     }
-    val valid = layout.accessCondition(ctx, address, size, store = false)
+    if (store) {
+        val growth = layout.growthCondition(ctx, address, size)
+        scope.check(ctx.mkNot(growth)) {
+            result = SbpfResult.Unsupported("pc ${call.pc}: growing account data")
+        } ?: return null
+    }
+    val valid = layout.accessCondition(ctx, address, size, store)
     // Keep distinct account errors on separate paths while allowing more checks on the live side.
-    for (space in layout.accountSpaceConditions(ctx, address, size, store = false).values) {
+    for (space in layout.accountSpaceConditions(ctx, address, size, store).values) {
         scope.check(ctx.mkOr(valid, ctx.mkNot(space))) { result = violation } ?: return null
     }
     scope.check(valid) { result = violation } ?: return null

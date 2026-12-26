@@ -10,6 +10,7 @@ import org.sbpf.symex.machine.SbpfSizeSort
 import org.sbpf.symex.machine.SbpfState
 import org.sbpf.symex.machine.SbpfType
 import org.sbpf.symex.machine.bits
+import org.usvm.UBoolExpr
 import org.usvm.UBvSort
 import org.usvm.UConcreteHeapRef
 import org.usvm.UExpr
@@ -71,7 +72,9 @@ fun SbpfState.initializeMemory(module: IrModule, input: InputSpec, heapSize: ULo
     val inputKey = key(MM_INPUT_START)
     for (range in inputLayout.inputRanges) {
         if (range.isEmpty()) continue
-        updateByteRegion { region -> copyInto(region, input0, range.first, inputKey + range.first, range.count()) }
+        updateByteRegion { region ->
+            copyInto(region, input0, mkBv(range.first), mkBv(inputKey + range.first), range.count(), trueExpr)
+        }
     }
     constrainBytes(input.ix, inputLayout.ixOffset)
     val keys = mutableListOf<UExpr<UBvSort>>()
@@ -206,23 +209,45 @@ fun SbpfState.storeSymbolic(addr: UExpr<UBvSort>, value: UExpr<UBvSort>) {
     }
 }
 
+// The caller checked the complete source and destination ranges. Capture mem before any writes.
+// For a symbolic source only one of the two guards can hold. The ro array is immutable.
+internal fun SbpfState.copyBytes(dst: UExpr<UBvSort>, src: UExpr<UBvSort>, size: Int) = with(ctx) {
+    val rodata = memoryModel.layout.rodata
+    val isRo = if (size.toULong() <= rodata.size) rodata.contains(ctx, src, size) else falseExpr
+    val dstKey = symbolicKey(dst)
+    updateByteRegion { region ->
+        val fromMem = if (isRo == trueExpr) {
+            region
+        } else {
+            copyInto(region, memoryModel.mem, symbolicKey(src), dstKey, size, mkNot(isRo))
+        }
+        if (isRo == falseExpr) {
+            fromMem
+        } else {
+            val offset = mkBvSubExpr(src, mkBv(rodata.start.toLong(), 64u))
+            copyInto(fromMem, memoryModel.ro, mkBvExtractExpr(31, 0, offset).asExpr(bv32Sort), dstKey, size, isRo)
+        }
+    }
+}
+
 // mem[dstKey, dstKey + size) := source[srcIdx, srcIdx + size), one ranged update. The last destination index is
 // inclusive (USymbolicArrayCopyAdapter.includesSymbolically).
 private fun SbpfState.copyInto(
     region: ByteRegion,
     source: UConcreteHeapRef,
-    srcIdx: Int,
-    dstKey: Int,
+    srcIdx: UExpr<SbpfSizeSort>,
+    dstKey: UExpr<SbpfSizeSort>,
     size: Int,
+    guard: UBoolExpr,
 ): ByteRegion = region.memcpy(
     srcRef = source,
     dstRef = memoryModel.mem,
     type = SbpfType,
     elementSort = ctx.bv8Sort,
-    fromSrcIdx = ctx.mkBv(srcIdx),
-    fromDstIdx = ctx.mkBv(dstKey),
-    toDstIdx = ctx.mkBv(dstKey + size - 1),
-    operationGuard = ctx.trueExpr,
+    fromSrcIdx = srcIdx,
+    fromDstIdx = dstKey,
+    toDstIdx = ctx.mkBvAddExpr(dstKey, ctx.mkBv(size - 1)),
+    operationGuard = guard,
     ownership = memory.ownership,
 )
 

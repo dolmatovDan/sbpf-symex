@@ -43,6 +43,7 @@ internal class Syscall(val scope: SbpfStepScope, val call: Exit.Syscall) {
         "sol_log_", "sol_panic_" -> stringCall()
         "sol_log_64_" -> log(ProgramLog.Numbers((1..5).map(::arg)))
         "sol_log_pubkey" -> readBytes(arg(1), InputSpec.PUBKEY_SIZE)?.let { log(ProgramLog.Pubkey(it)) } ?: false
+        "sol_memcpy_", "sol_memmove_" -> copy()
         "abort" -> fail(SbpfResult.SyscallError("Abort"))
         else -> unsupported("unknown syscall")
     }
