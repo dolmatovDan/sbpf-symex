@@ -156,6 +156,21 @@ class IrJsonTest {
     }
 
     @Test
+    fun callFaultsAreNotIrFaults() {
+        fun check(error: String) = """{"kind":"check","pc":0,"error":"$error",
+            "cond":{"kind":"cmp","op":"ne","a":$r10,"b":{"kind":"const","value":"0x0","w":64}}}"""
+        fun trap(error: String) = """{"kind":"trap","pc":1,"error":"$error"}"""
+        for (json in listOf(IrJson, strict)) {
+            assertIs<Stmt.Check>(json.decodeFromString<Stmt>(check("DivideByZero")))
+            assertIs<Exit.Trap>(json.decodeFromString<Exit>(trap("ExecutionOverrun")))
+            for (error in listOf("CallDepthExceeded", "CallOutsideTextSegment")) {
+                assertFailsWith<SerializationException> { json.decodeFromString<Stmt>(check(error)) }
+                assertFailsWith<SerializationException> { json.decodeFromString<Exit>(trap(error)) }
+            }
+        }
+    }
+
+    @Test
     fun nullableFieldsAreRequired() {
         assertFailsWith<SerializationException> { decode<Exit>("""{"kind": "call", "pc": 7, "target": 84}""") }
         assertFailsWith<SerializationException> {

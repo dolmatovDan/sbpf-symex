@@ -38,11 +38,19 @@ class IrBlock(
     val exit: Exit,
 )
 
+sealed interface VmFault {
+    val name: String
+}
+
+// Only these three faults can appear in the lifter's check and trap instructions.
 @Serializable
-enum class Fault {
+enum class Fault : VmFault {
     DivideByZero,
     UnsupportedInstruction,
     ExecutionOverrun,
+}
+
+enum class CallFault : VmFault {
     CallDepthExceeded,
     CallOutsideTextSegment,
 }

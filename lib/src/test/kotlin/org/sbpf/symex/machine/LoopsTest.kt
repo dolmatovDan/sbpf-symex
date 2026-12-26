@@ -50,8 +50,11 @@ class LoopsTest {
         val ret = block(1, exit = Exit.Return(1))
         val unused = fn(block(0, exit = Exit.Next(1)), ret)
         val caller = fn(block(0, exit = Exit.Call(0, 2, 1)), ret)
+        val afterReturn = fn(block(0, exit = Exit.Call(0, 5, 1)), block(1, exit = ja(1, 2)))
+        val leaf = fn(block(5, exit = Exit.Return(5)))
         assertEquals(emptyList(), findLoops(module(unused, dispatch)))
         assertEquals(setOf(4), loopsOf(module(caller, dispatch)).keys)
+        assertEquals(setOf(4), loopsOf(module(afterReturn, dispatch, leaf)).keys)
     }
 
     // do { … } while (c): the body is one block, its branch decides the iteration.

@@ -1,8 +1,8 @@
 package org.sbpf.symex.machine
 
 import io.ksmt.expr.KBitVec64Value
+import org.sbpf.symex.ir.CallFault
 import org.sbpf.symex.ir.Exit
-import org.sbpf.symex.ir.Fault
 import org.sbpf.symex.ir.Step
 import org.sbpf.symex.ir.Stmt
 import org.sbpf.symex.machine.memory.STACK_SIZE
@@ -11,7 +11,7 @@ import org.usvm.NoSolverStateForker
 // push_frame in solana-sbpf 0.23.0 checks the incremented depth before moving r10. Our stack includes the root.
 internal fun SbpfStepScope.checkCallDepth(): Boolean {
     if (calcOnState { callStack.size } < (STACK_SIZE / STACK_FRAME_SIZE).toInt()) return true
-    doWithState { result = SbpfResult.Failed(Fault.CallDepthExceeded) }
+    doWithState { result = SbpfResult.Failed(CallFault.CallDepthExceeded) }
     return false
 }
 
@@ -101,7 +101,7 @@ internal fun SbpfStepScope.callx(graph: SbpfApplicationGraph, call: Exit.Callx) 
 private fun SbpfState.callOutsideText() {
     // The VM has already advanced r10 when it checks the target. There is no callee to execute or return from.
     memory.stack.writeRegister(10, nextFramePointer())
-    result = SbpfResult.Failed(Fault.CallOutsideTextSegment)
+    result = SbpfResult.Failed(CallFault.CallOutsideTextSegment)
 }
 
 private fun SbpfState.callSlot(graph: SbpfApplicationGraph, call: Exit.Callx, pc: Int) {

@@ -43,7 +43,7 @@ IR (JSON, sbpf-lift lift)
 
 Вложенный `exit` возвращает `r0`–`r5`, восстанавливает `r6`–`r10` вызывающего и продолжает с блока `next`. При `next = null` возврат выходит за конец текста и даёт `ExecutionOverrun` без новой записи трассы. Если раньше упала вызванная функция, сохраняется её ошибка. Только `exit` корневого кадра завершает программу, даже при рекурсивном вызове `entrypoint`. При нулевом `r0` в этот момент проверяются аккаунты.
 
-Всего доступны 64 кадра с учётом корневого. Попытка сделать 64-й вложенный вызов даёт `CallDepthExceeded` до изменения `r10` и проверки цели. Для `callx` за пределы текста VM успевает сдвинуть `r10` и выдаёт `CallOutsideTextSegment`. Оба сбоя видны в `PathResult.detail`, а `error` равен `ProgramFailedToComplete`.
+Всего доступны 64 кадра с учётом корневого. Попытка сделать 64-й вложенный вызов даёт `CallDepthExceeded` до изменения `r10` и проверки цели. Для `callx` за пределы текста VM успевает сдвинуть `r10` и выдаёт `CallOutsideTextSegment`. Оба сбоя определяет машина (`CallFault`). В JSON лифтера для `check` и `trap` по-прежнему допустимы только `DivideByZero`, `UnsupportedInstruction` и `ExecutionOverrun` (`Fault`). Имена ошибок вызова видны в `PathResult.detail`, а `error` равен `ProgramFailedToComplete`.
 
 ### Цели callx и границы модели
 
@@ -148,7 +148,7 @@ class PathResult(
 )
 ```
 
-Ошибки называются так, как их отдаёт раннер: ошибка VM (`Fault`, нарушение доступа вне данных аккаунтов) — `ProgramFailedToComplete`; нарушение доступа в адресном пространстве `data` аккаунта — `ReadonlyDataModified` / `ExternalAccountDataModified` / `AccountDataTooSmall` / `InvalidRealloc` по адресу в модели пути (`memory-notes.md`, 3.3); ненулевой `r0` — по таблице `InstructionError::from(u64)` (`Custom(n)`, встроенная ошибка `n << 32`, `InvalidError`); правила после `exit` — их имена (`ReadonlyLamportChange`, `UnbalancedInstruction`, `InsufficientFundsForRent`…). Внутренняя причина — в `detail`. `accounts` — как `accounts` раннера: без повторов, в порядке первого вхождения; после успеха `owner`, `lamports` и `data` читаются из общего массива `mem` (программа пишет туда напрямую), `key` — исходный (runtime его не забирает); после ошибки — исходные. Позже `PathResult` дополнится моделью входов.
+Ошибки называются так, как их отдаёт раннер: ошибка VM (`VmFault`, нарушение доступа вне данных аккаунтов) — `ProgramFailedToComplete`; нарушение доступа в адресном пространстве `data` аккаунта — `ReadonlyDataModified` / `ExternalAccountDataModified` / `AccountDataTooSmall` / `InvalidRealloc` по адресу в модели пути (`memory-notes.md`, 3.3); ненулевой `r0` — по таблице `InstructionError::from(u64)` (`Custom(n)`, встроенная ошибка `n << 32`, `InvalidError`); правила после `exit` — их имена (`ReadonlyLamportChange`, `UnbalancedInstruction`, `InsufficientFundsForRent`…). Внутренняя причина — в `detail`. `accounts` — как `accounts` раннера: без повторов, в порядке первого вхождения; после успеха `owner`, `lamports` и `data` читаются из общего массива `mem` (программа пишет туда напрямую), `key` — исходный (runtime его не забирает); после ошибки — исходные. Позже `PathResult` дополнится моделью входов.
 
 ### Сравнение
 
@@ -252,7 +252,7 @@ sbpf-symex/
 ### Ветвления и ошибки
 - [x] Выходы `next`, `branch`, `trap`; у `trap ExecutionOverrun` за концом кода записи трассы нет (VM падает до записи). Переходы и циклы проверены против раннера (`jump`, `loop`, `jmp32`), `trap` — юнит-тестами: пути-ошибки против раннера — в пункте про `InstructionError`
 - [x] `check` — развилка с путём-ошибкой
-- [x] Перевод `Fault`, нарушений доступа и ненулевого `r0` в ошибку раннера (`InstructionError`): `ProgramFailedToComplete`, имена по данным аккаунтов, таблица `From<u64>` (сверена с раннером, `ExitCodeTest`)
+- [x] Перевод `VmFault`, нарушений доступа и ненулевого `r0` в ошибку раннера (`InstructionError`): `ProgramFailedToComplete`, имена по данным аккаунтов, таблица `From<u64>` (сверена с раннером, `ExitCodeTest`)
 - [x] Ограничение циклов: `LoopLimiterPs` usvm и свой поиск циклов (`Loops.kt`), считаются только итерации с развилкой в точке выхода, отрезанные пути выбрасываются молча; нередуцируемые циклы держит лимит шагов
 - [ ] Тест: статус и ошибка совпадают с раннером на всех путях
 

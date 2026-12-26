@@ -2,9 +2,9 @@ package org.sbpf.symex.machine
 
 import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
-import org.sbpf.symex.ir.Fault
 import org.sbpf.symex.ir.IrFunction
 import org.sbpf.symex.ir.Step
+import org.sbpf.symex.ir.VmFault
 import org.sbpf.symex.machine.memory.SbpfMemoryModel
 import org.usvm.PathNode
 import org.usvm.UBvSort
@@ -98,7 +98,7 @@ sealed interface SbpfResult {
     data object ErrorCode : SbpfResult
 
     // A VM fault reported by a check, a trap or the interpreter itself.
-    data class Failed(val fault: Fault) : SbpfResult
+    data class Failed(val fault: VmFault) : SbpfResult
 
     // A load or store of `width` bytes at addr outside the regions, or a store into a read-only one. Not an IR
     // Fault: the IR has no memory checks, the memory model decides (sbpf-ir/docs/ir.md, "load/store"). The address is

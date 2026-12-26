@@ -97,7 +97,7 @@ class LoopLimitTest {
         }
     }
 
-    // The loop at 4 has no incoming edge from any function entry. Only callx can reach it.
+    // Only callx reaches the loop at 5. The callx itself is reached only after the direct call returns.
     @Test
     fun indirectLoop() {
         val ir = module(
@@ -106,14 +106,16 @@ class LoopLimitTest {
                 block(
                     0,
                     load(0, 1, Width.W8, reg(2)),
-                    assign(1, 4, imm(0x100000020uL)),
-                    exit = Exit.Callx(2, 4, 3),
+                    assign(1, 4, imm(0x100000028uL)),
+                    exit = Exit.Call(2, 9, 3),
                 ),
-                block(3, exit = Exit.Return(3)),
-                block(4, exit = Exit.Branch(4, Expr.Cmp(CmpOp.Ult, reg(3), reg(1)), 5, 7)),
-                block(5, assign(5, 3, bin(BinOp.Add, reg(3), imm(1uL))), exit = Exit.Next(4, pc = 6)),
-                block(7, exit = Exit.Return(7)),
+                block(3, exit = Exit.Callx(3, 4, 4)),
+                block(4, exit = Exit.Return(4)),
+                block(5, exit = Exit.Branch(5, Expr.Cmp(CmpOp.Ult, reg(3), reg(1)), 6, 8)),
+                block(6, assign(6, 3, bin(BinOp.Add, reg(3), imm(1uL))), exit = Exit.Next(5, pc = 7)),
+                block(8, exit = Exit.Return(8)),
             ),
+            function("leaf", block(9, exit = Exit.Return(9))),
         )
         for (limit in listOf(0, 3)) {
             val paths = SbpfMachine(ir, options(limit), input = symbolicByte).use { it.results() }
