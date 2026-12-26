@@ -15,7 +15,7 @@ import org.usvm.UBvSort
 import org.usvm.UExpr
 
 // On a live path, the entire range has been checked. The region is known only for a constant pointer.
-internal class CheckedRange(val address: UExpr<UBvSort>, val region: MemoryRegion?)
+internal class CheckedRange(val address: UExpr<UBvSort>, val region: MemoryRegion?, val size: Int)
 
 internal fun Syscall.access(address: UExpr<UBvSort>, size: Int, store: Boolean = false): CheckedRange? {
     val layout = scope.calcOnState { memoryModel.layout }
@@ -23,7 +23,7 @@ internal fun Syscall.access(address: UExpr<UBvSort>, size: Int, store: Boolean =
     val violation = SbpfResult.AccessViolation(address, size, store)
     if (start != null) {
         val region = layout.findRegion(start, size, store)
-        if (region != null) return CheckedRange(address, region)
+        if (region != null) return CheckedRange(address, region, size)
         if (store && layout.isGrowth(start, size)) {
             unsupported("growing account data")
         } else {
@@ -43,25 +43,25 @@ internal fun Syscall.access(address: UExpr<UBvSort>, size: Int, store: Boolean =
         scope.check(ctx.mkOr(valid, ctx.mkNot(space))) { result = violation } ?: return null
     }
     scope.check(valid) { result = violation } ?: return null
-    return CheckedRange(address, null)
+    return CheckedRange(address, null, size)
 }
 
 internal fun Syscall.readBytes(address: UExpr<UBvSort>, size: Int): List<ByteExpr>? {
     val range = readRange(address, size) ?: return null
-    return bytes(range, size)
+    return bytes(range)
 }
 
 internal fun Syscall.readRange(address: UExpr<UBvSort>, size: Int): CheckedRange? =
-    if (size == 0) CheckedRange(address, null) else access(address, size)
+    if (size == 0) CheckedRange(address, null, size) else access(address, size)
 
-internal fun Syscall.bytes(range: CheckedRange, size: Int): List<ByteExpr> {
+internal fun Syscall.bytes(range: CheckedRange): List<ByteExpr> {
     val address = range.address
     return scope.calcOnState {
         if (range.region != null) {
             val start = requireNotNull(address.constValue())
-            List(size) { readByte(range.region, start + it.toULong()) }
+            List(range.size) { readByte(range.region, start + it.toULong()) }
         } else {
-            List(size) {
+            List(range.size) {
                 val byte = loadSymbolic(ctx.mkBvAddExpr(address, ctx.mkBv(it.toLong(), 64u)), Width.W8)
                 ctx.mkBvExtractExpr(7, 0, byte).asExpr(ctx.bv8Sort)
             }

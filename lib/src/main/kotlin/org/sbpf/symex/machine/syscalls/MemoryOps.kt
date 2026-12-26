@@ -61,7 +61,7 @@ internal fun Syscall.compare(): Boolean {
     access(dst, Int.SIZE_BYTES, store = true) ?: return false
     val aligned = with(ctx) { mkEq(mkBvAndExpr(dst, mkBv(3, 64u)), mkBv(0, 64u)) }
     scope.check(aligned) { result = SbpfResult.SyscallError("UnalignedPointer") } ?: return false
-    val difference = ctx.firstDifference(bytes(left, size), bytes(right, size), 0, size)
+    val difference = ctx.firstDifference(bytes(left), bytes(right), 0, size)
     scope.doWithState { storeSymbolic(dst, difference) }
     return true
 }

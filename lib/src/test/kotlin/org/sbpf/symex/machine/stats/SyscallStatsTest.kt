@@ -18,6 +18,7 @@ import org.sbpf.symex.machine.module
 import org.sbpf.symex.machine.paths
 import org.sbpf.symex.machine.reg
 import org.sbpf.symex.machine.registerExprs
+import org.sbpf.symex.machine.store
 import org.sbpf.symex.machine.symbolicInput
 import org.sbpf.symex.machine.syscallProgram
 import org.sbpf.symex.result.PathStatus
@@ -82,10 +83,17 @@ class SyscallStatsTest {
     @Test
     fun symbolicReadAfterCopiesReachesSolver() {
         val blocks = mutableListOf(
-            block(0, load(0, 6, Width.W8, at(2, 1)), exit = Exit.Next(1)),
+            block(
+                0,
+                load(0, 6, Width.W8, reg(2)),
+                assign(1, 6, bin(BinOp.And, reg(6), imm(4uL))),
+                assign(2, 2, imm(MM_STACK_START)),
+                store(3, Width.W8, reg(2), imm(42uL, Width.W8)),
+                exit = Exit.Next(4),
+            ),
         )
         repeat(4) { i ->
-            val pc = 4 * i + 1
+            val pc = 4 * i + 4
             blocks += block(
                 pc,
                 assign(pc, 1, bin(BinOp.Add, imm(MM_HEAP_START + i.toULong()), reg(6))),
@@ -94,10 +102,10 @@ class SyscallStatsTest {
                 exit = Exit.Syscall(pc + 3, 0u, "sol_memcpy_", pc + 4),
             )
         }
-        blocks += block(17, load(17, 0, Width.W8, imm(MM_HEAP_START + 3uL)), exit = Exit.Return(18))
+        blocks += block(20, load(20, 0, Width.W8, imm(MM_HEAP_START + 3uL)), exit = Exit.Return(21))
         val program = module(function("entrypoint", *blocks.toTypedArray()))
-        val paths = program.paths(symbolicInput(2), StatsMode.Full)
-        assertEquals(setOf(PathStatus.Success, PathStatus.Failure), paths.map { it.status }.toSet())
+        val paths = program.paths(mode = StatsMode.Full)
+        assertEquals(setOf(0uL to 42uL, 4uL to 0uL), paths.map { it.registers[6] to it.registers[0] }.toSet())
     }
 
     @Test
