@@ -20,8 +20,8 @@ class MachineStats(
     // The initial state and the machine loop.
     val runNanos: Long,
     val steps: ULong,
-    // Finished paths by outcome: Exited, Failed.<fault>, AccessViolation, Unreachable, Unfinished (terminated without
-    // a result). Paths cut by the loop limiter are not here.
+    // Path counts by outcome, including SyscallError.<reason>. Unfinished means termination without a result.
+    // Paths cut by the loop limiter are excluded.
     val paths: Map<String, Int>,
     val forks: ForkStats,
 )

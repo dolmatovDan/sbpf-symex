@@ -79,7 +79,11 @@ fun SbpfState.toPathResult(): PathResult {
             val addr = valueOf(result.addr)
             val kind = if (result.store) "store" else "load"
             val detail = "AccessViolation: $kind of ${result.width} bytes at 0x${addr.toString(16)}"
-            val name = memoryModel.layout.accessViolationName(addr, result.width, result.store)
+            val name = if (result.width > Int.MAX_VALUE.toULong()) {
+                "ProgramFailedToComplete"
+            } else {
+                memoryModel.layout.accessViolationName(addr, result.width.toInt(), result.store)
+            }
             Triple(PathStatus.Failure, name, detail)
         }
         is SbpfResult.InstructionError -> Triple(PathStatus.Failure, result.name, result.name)

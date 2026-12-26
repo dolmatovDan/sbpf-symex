@@ -8,6 +8,7 @@ import org.sbpf.symex.machine.memory.MM_INPUT_START
 import org.sbpf.symex.machine.memory.MM_RODATA_V0_START
 import org.sbpf.symex.machine.memory.MM_RODATA_V3_START
 import org.sbpf.symex.machine.memory.MM_STACK_START
+import org.sbpf.symex.machine.stats.StatsMode
 import org.sbpf.symex.result.PathStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -102,6 +103,7 @@ class SyscallCopyTest {
                 assign(2, 1, imm(heap)),
                 assign(3, 2, bin(BinOp.Add, imm(ro), bin(BinOp.Mul, reg(4), imm(MM_STACK_START - ro)))),
                 assign(4, 3, imm(1uL)),
+                store(5, Width.W8, imm(heap), imm(9uL, Width.W8)),
                 version = version,
                 rodata = byteArrayOf(42),
                 after = listOf(load(100, 5, Width.W8, reg(1)), assign(101, 0, reg(5))),
@@ -123,12 +125,26 @@ class SyscallCopyTest {
             assign(1, 2, imm(HEAP_END - 2uL)),
             assign(2, 1, bin(BinOp.Add, reg(2), reg(4))),
             assign(3, 3, imm(1uL)),
+            store(4, Width.W8, reg(2), imm(42uL, Width.W8)),
+            after = listOf(load(100, 5, Width.W8, imm(HEAP_END - 1uL))),
         )
         val paths = program.paths()
         assertEquals(3, paths.size)
         assertEquals(0uL, paths.single { it.detail == "CopyOverlapping" }.registers[4])
-        assertEquals(1uL, paths.single { it.error == null }.registers[4])
+        val copied = paths.single { it.error == null }
+        assertEquals(1uL, copied.registers[4])
+        assertEquals(42uL, copied.registers[5])
         assertTrue(paths.single { it.detail.orEmpty().contains("store") }.registers[4] >= 2uL)
+    }
+
+    @Test
+    fun largeLengthsKeepViolationCategory() {
+        for (size in listOf(0x7fffffffuL, 0x80000000uL)) {
+            SbpfMachine(copy("sol_memmove_", heap, 0uL, size), statsMode = StatsMode.Time).use {
+                assertTrue(it.results().single().detail.orEmpty().contains("store of $size bytes"))
+                assertEquals(mapOf("AccessViolation" to 1), it.stats()?.machine?.paths)
+            }
+        }
     }
 
     @Test

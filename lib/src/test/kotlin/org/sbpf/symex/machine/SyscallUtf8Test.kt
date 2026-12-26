@@ -6,7 +6,10 @@ import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Expr
 import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.Width
+import org.sbpf.symex.machine.memory.AccountSpec
 import org.sbpf.symex.machine.memory.BytesMode
+import org.sbpf.symex.machine.memory.Field
+import org.sbpf.symex.machine.memory.InputEntry
 import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.memory.MM_HEAP_START
 import org.sbpf.symex.machine.stats.StatsMode
@@ -21,7 +24,7 @@ internal fun symbolicInput(size: Int = 1) = InputSpec(PROGRAM_ID, BytesMode.Symb
 internal fun IrModule.paths(input: InputSpec = symbolicInput(), mode: StatsMode = StatsMode.Off) =
     SbpfMachine(this, input = input, recordTrace = true, statsMode = mode).use { it.results() }
 
-internal fun IrModule.unsupported(input: InputSpec) = SbpfMachine(this, input = input).use {
+internal fun IrModule.unsupported(input: InputSpec = InputSpec.EMPTY) = SbpfMachine(this, input = input).use {
     assertIs<SbpfResult.Unsupported>(it.analyze().single().result).reason
 }
 
@@ -94,6 +97,26 @@ class SyscallUtf8Test {
             assertEquals(path.registers[3], (first and 1).toULong())
             if (first and 1 == 0) assertEquals("A", path.programLogs[1]) else assertEquals(1, path.programLogs.size)
         }
+    }
+
+    @Test
+    fun symbolicReadDistinguishesAccountErrors() {
+        fun account(writable: Boolean) = InputEntry.Account(
+            AccountSpec(Field.Symbolic, PROGRAM_ID, Field.Symbolic, BytesMode.Symbolic(8), isWritable = writable),
+        )
+        val input = InputSpec(PROGRAM_ID, BytesMode.Symbolic(1), listOf(account(true), account(false), account(false)))
+        // Four positions with the stride of an account: three spare areas and an address past the input.
+        val paths = syscallProgram(
+            "sol_log_",
+            load(0, 3, Width.W8, reg(2)),
+            assign(1, 4, bin(BinOp.And, reg(3), imm(3uL))),
+            assign(2, 4, bin(BinOp.Mul, reg(4), imm(10344uL))),
+            assign(3, 1, bin(BinOp.Add, at(1, 104), reg(4))),
+            assign(4, 2, imm(1uL)),
+        ).paths(input)
+        val expected = listOf("AccountDataTooSmall", "InvalidRealloc", "ProgramFailedToComplete")
+        assertEquals(expected, paths.map { it.error }.sortedBy { it })
+        assertTrue(paths.all { it.programLogs.isEmpty() })
     }
 
     @Test

@@ -9,7 +9,6 @@ import org.sbpf.symex.machine.stats.StatsMode
 import org.sbpf.symex.result.PathStatus
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -30,10 +29,6 @@ internal fun syscallProgram(
     sbpfVersion = version,
     rodata = rodata,
 )
-
-internal fun IrModule.unsupported() = SbpfMachine(this).use {
-    assertIs<SbpfResult.Unsupported>(it.analyze().single().result).reason
-}
 
 class SyscallLogTest {
     private fun log(

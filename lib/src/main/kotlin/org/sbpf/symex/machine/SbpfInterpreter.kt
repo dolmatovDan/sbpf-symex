@@ -209,8 +209,6 @@ class SbpfInterpreter(
         return addr
     }
 
-    private fun UExpr<UBvSort>.constValue(): ULong? = (this as? KBitVec64Value)?.longValue?.toULong()
-
     private fun visitAssign(scope: SbpfStepScope, stmt: Stmt.Assign) {
         val value = scope.calcOnState { translator().bv(stmt.value) }
         // writeRegister does not check the sort: without this check the error would surface on read, at an unrelated
@@ -261,3 +259,5 @@ class SbpfInterpreter(
         return ExprTranslator(ctx) { memory.stack.readRegister(it, bv64) }
     }
 }
+
+internal fun UExpr<UBvSort>.constValue(): ULong? = (this as? KBitVec64Value)?.longValue?.toULong()

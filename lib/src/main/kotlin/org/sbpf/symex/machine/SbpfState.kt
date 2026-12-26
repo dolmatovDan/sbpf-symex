@@ -108,7 +108,9 @@ sealed interface SbpfResult {
     // A load or store of `width` bytes at addr outside the regions, or a store into a read-only one. Not an IR
     // Fault: the IR has no memory checks, the memory model decides (sbpf-ir/docs/ir.md, "load/store"). The address is
     // kept because the runtime names the error after where it points (an account's data or not).
-    class AccessViolation(val addr: UExpr<UBvSort>, val width: Int, val store: Boolean) : SbpfResult
+    class AccessViolation(val addr: UExpr<UBvSort>, val width: ULong, val store: Boolean) : SbpfResult {
+        constructor(addr: UExpr<UBvSort>, width: Int, store: Boolean) : this(addr, width.toULong(), store)
+    }
 
     // The runtime rejected the program's changes after exit (instruction_accounts.rs): the error as the runner names
     // it.

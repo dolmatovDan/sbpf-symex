@@ -4,6 +4,7 @@ import io.ksmt.utils.asExpr
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.SbpfResult
 import org.sbpf.symex.machine.check
+import org.sbpf.symex.machine.constValue
 import org.sbpf.symex.machine.memory.ByteExpr
 import org.sbpf.symex.machine.memory.MemoryRegion
 import org.sbpf.symex.machine.memory.accessCondition
@@ -18,7 +19,7 @@ internal class CheckedRange(val address: UExpr<UBvSort>, val region: MemoryRegio
 
 internal fun Syscall.access(address: UExpr<UBvSort>, size: Int, store: Boolean = false): CheckedRange? {
     val layout = scope.calcOnState { memoryModel.layout }
-    val start = address.constant()
+    val start = address.constValue()
     val violation = SbpfResult.AccessViolation(address, size, store)
     if (start != null) {
         val region = layout.findRegion(start, size, store)
@@ -33,7 +34,7 @@ internal fun Syscall.access(address: UExpr<UBvSort>, size: Int, store: Boolean =
     if (store) {
         val growth = layout.growthCondition(ctx, address, size)
         scope.check(ctx.mkNot(growth)) {
-            result = SbpfResult.Unsupported("pc ${call.pc}: growing account data")
+            result = unsupportedResult("growing account data")
         } ?: return null
     }
     val valid = layout.accessCondition(ctx, address, size, store)
@@ -50,7 +51,7 @@ internal fun Syscall.readBytes(address: UExpr<UBvSort>, size: Int): List<ByteExp
     val range = access(address, size) ?: return null
     return scope.calcOnState {
         if (range.region != null) {
-            val start = requireNotNull(address.constant())
+            val start = requireNotNull(address.constValue())
             List(size) { readByte(range.region, start + it.toULong()) }
         } else {
             List(size) {
