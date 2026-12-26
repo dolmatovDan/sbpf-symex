@@ -100,3 +100,8 @@ fun storesThenSymbolicLoad(n: Int): IrModule {
         exit = branchOnZero(5),
     )
 }
+
+// One completed step before an unsupported instruction, for the interpreter and metrics tests.
+fun unsupportedSyscall() = module(
+    function("entrypoint", block(0, assign(0, 1, imm(0uL)), exit = Exit.Syscall(1, 0u, null, null))),
+)

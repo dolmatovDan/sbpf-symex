@@ -43,6 +43,7 @@ enum class Fault {
     DivideByZero,
     UnsupportedInstruction,
     ExecutionOverrun,
+    CallDepthExceeded,
 }
 
 // A machine step: a statement or a block exit. It is absent from JSON; it is the common node type of the program graph.

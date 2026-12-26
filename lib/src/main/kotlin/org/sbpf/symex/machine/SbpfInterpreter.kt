@@ -31,7 +31,7 @@ typealias SbpfStepScope = StepScope<SbpfState, SbpfType, Step, SbpfContext>
 // r0–r10.
 const val REGISTER_COUNT = 11
 
-// Registers, control flow and memory are executed; calls and syscalls are not yet.
+// One step per statement or block exit.
 class SbpfInterpreter(
     private val ctx: SbpfContext,
     private val graph: SbpfApplicationGraph,
@@ -73,8 +73,11 @@ class SbpfInterpreter(
             is Exit.Return -> visitReturn(scope)
             // Like return, the path is alive: it ended with an error, and the error is a result.
             is Exit.Trap -> scope.doWithState { result = SbpfResult.Failed(step.error) }
-            is Exit.Call, is Exit.Callx, is Exit.Syscall,
-            -> throw NotImplementedError("pc ${step.pc ?: "-"}: ${step::class.simpleName} is not supported yet")
+            is Exit.Call -> scope.doWithState {
+                if (checkCallDepth()) enterFunction(graph, graph.blockEntry(step.target), step.pc, step.next)
+            }
+            is Exit.Callx, is Exit.Syscall ->
+                throw NotImplementedError("pc ${step.pc}: ${step::class.simpleName} is not supported yet")
         }
         return scope.stepResult()
     }
@@ -189,11 +192,14 @@ class SbpfInterpreter(
     private fun growthUnsupported(pc: Int) =
         "pc $pc: a store into the realloc spare of an account (growing its data) is not supported yet"
 
-    // There are no calls yet, so return is always from the entry point. The path is alive: it finished, it is not
-    // infeasible. A nonzero r0 is the program's error code: the runtime stops there, before it looks at the accounts
+    // Only the root frame exits the program. A nonzero r0 stops the runtime before it looks at the accounts
     // (vm.rs:359-362); with a symbolic r0 both sides are paths. With r0 = 0 the runtime then checks the accounts the
     // program left (RuntimeChecks.kt); the path is Exited only past those checks.
     private fun visitReturn(scope: SbpfStepScope) {
+        if (scope.calcOnState { callStack.size > 1 }) {
+            scope.doWithState { returnToCaller() }
+            return
+        }
         val r0 = scope.calcOnState { memory.stack.readRegister(0, ctx.bv64Sort) }
         scope.check(ctx.mkEq(r0, ctx.mkBv(0L, ctx.bv64Sort))) { result = SbpfResult.ErrorCode } ?: return
         if (!scope.runtimeChecks(ctx)) return
