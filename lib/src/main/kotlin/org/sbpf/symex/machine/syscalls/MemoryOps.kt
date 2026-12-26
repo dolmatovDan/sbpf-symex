@@ -55,13 +55,13 @@ internal fun Syscall.compare(): Boolean {
     val length = arg(3).constValue() ?: return unsupported("symbolic length")
     if (length > MAX_BYTEWISE_LENGTH) return unsupported("length exceeds $MAX_BYTEWISE_LENGTH")
     val size = length.toInt()
-    val left = readBytes(arg(1), size) ?: return false
-    val right = readBytes(arg(2), size) ?: return false
+    val left = readRange(arg(1), size) ?: return false
+    val right = readRange(arg(2), size) ?: return false
     val dst = arg(4)
     access(dst, Int.SIZE_BYTES, store = true) ?: return false
     val aligned = with(ctx) { mkEq(mkBvAndExpr(dst, mkBv(3, 64u)), mkBv(0, 64u)) }
     scope.check(aligned) { result = SbpfResult.SyscallError("UnalignedPointer") } ?: return false
-    val difference = ctx.firstDifference(left, right, 0, size)
+    val difference = ctx.firstDifference(bytes(left, size), bytes(right, size), 0, size)
     scope.doWithState { storeSymbolic(dst, difference) }
     return true
 }

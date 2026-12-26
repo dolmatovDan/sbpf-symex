@@ -47,8 +47,15 @@ internal fun Syscall.access(address: UExpr<UBvSort>, size: Int, store: Boolean =
 }
 
 internal fun Syscall.readBytes(address: UExpr<UBvSort>, size: Int): List<ByteExpr>? {
-    if (size == 0) return emptyList()
-    val range = access(address, size) ?: return null
+    val range = readRange(address, size) ?: return null
+    return bytes(range, size)
+}
+
+internal fun Syscall.readRange(address: UExpr<UBvSort>, size: Int): CheckedRange? =
+    if (size == 0) CheckedRange(address, null) else access(address, size)
+
+internal fun Syscall.bytes(range: CheckedRange, size: Int): List<ByteExpr> {
+    val address = range.address
     return scope.calcOnState {
         if (range.region != null) {
             val start = requireNotNull(address.constValue())

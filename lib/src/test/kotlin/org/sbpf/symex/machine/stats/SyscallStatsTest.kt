@@ -80,6 +80,27 @@ class SyscallStatsTest {
     }
 
     @Test
+    fun symbolicReadAfterCopiesReachesSolver() {
+        val blocks = mutableListOf(
+            block(0, load(0, 6, Width.W8, at(2, 1)), exit = Exit.Next(1)),
+        )
+        repeat(4) { i ->
+            val pc = 4 * i + 1
+            blocks += block(
+                pc,
+                assign(pc, 1, bin(BinOp.Add, imm(MM_HEAP_START + i.toULong()), reg(6))),
+                assign(pc + 1, 2, if (i == 0) reg(2) else at(1, -1)),
+                assign(pc + 2, 3, imm(1uL)),
+                exit = Exit.Syscall(pc + 3, 0u, "sol_memcpy_", pc + 4),
+            )
+        }
+        blocks += block(17, load(17, 0, Width.W8, imm(MM_HEAP_START + 3uL)), exit = Exit.Return(18))
+        val program = module(function("entrypoint", *blocks.toTypedArray()))
+        val paths = program.paths(symbolicInput(2), StatsMode.Full)
+        assertEquals(setOf(PathStatus.Success, PathStatus.Failure), paths.map { it.status }.toSet())
+    }
+
+    @Test
     fun sharedSnapshotsPreserveBranches() {
         val blocks = mutableListOf<IrBlock>()
         // Each snapshot also contains all preceding snapshots. Avoid an exponential walk of their logs.
