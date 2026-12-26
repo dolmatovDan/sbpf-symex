@@ -1,10 +1,13 @@
 package org.sbpf.symex.machine.syscalls
 
+import org.sbpf.symex.machine.SbpfContext
 import org.sbpf.symex.machine.SbpfResult
 import org.sbpf.symex.machine.check
 import org.sbpf.symex.machine.constValue
+import org.sbpf.symex.machine.memory.ByteExpr
 import org.sbpf.symex.machine.memory.copyBytes
 import org.sbpf.symex.machine.memory.fillBytes
+import org.sbpf.symex.machine.memory.storeSymbolic
 import org.usvm.UBvSort
 import org.usvm.UExpr
 
@@ -46,4 +49,36 @@ private fun Syscall.writableSize(dst: UExpr<UBvSort>, length: ULong): Int? {
     val size = length.toInt()
     access(dst, size, store = true) ?: return null
     return size
+}
+
+internal fun Syscall.compare(): Boolean {
+    val length = arg(3).constValue() ?: return unsupported("symbolic length")
+    if (length > MAX_BYTEWISE_LENGTH) return unsupported("length exceeds $MAX_BYTEWISE_LENGTH")
+    val size = length.toInt()
+    val left = readBytes(arg(1), size) ?: return false
+    val right = readBytes(arg(2), size) ?: return false
+    val dst = arg(4)
+    access(dst, Int.SIZE_BYTES, store = true) ?: return false
+    val aligned = with(ctx) { mkEq(mkBvAndExpr(dst, mkBv(3, 64u)), mkBv(0, 64u)) }
+    scope.check(aligned) { result = SbpfResult.SyscallError("UnalignedPointer") } ?: return false
+    val difference = ctx.firstDifference(left, right, 0, size)
+    scope.doWithState { storeSymbolic(dst, difference) }
+    return true
+}
+
+// Combining adjacent chunks keeps the ITE depth logarithmic even when all bytes are symbolic.
+private fun SbpfContext.firstDifference(
+    left: List<ByteExpr>,
+    right: List<ByteExpr>,
+    from: Int,
+    end: Int,
+): UExpr<UBvSort> {
+    if (from == end) return mkBv(0, 32u)
+    if (from + 1 == end) {
+        return mkBvSubExpr(mkBvZeroExtensionExpr(24, left[from]), mkBvZeroExtensionExpr(24, right[from]))
+    }
+    val mid = (from + end) / 2
+    val first = firstDifference(left, right, from, mid)
+    val second = firstDifference(left, right, mid, end)
+    return mkIte(mkEq(first, mkBv(0, 32u)), second, first)
 }

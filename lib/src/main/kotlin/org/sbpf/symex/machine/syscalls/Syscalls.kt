@@ -14,7 +14,7 @@ import org.sbpf.symex.machine.valueOf
 import org.usvm.UBvSort
 import org.usvm.UExpr
 
-internal const val MAX_STRING_BYTES = 4096uL
+internal const val MAX_BYTEWISE_LENGTH = 4096uL
 
 internal fun executeSyscall(scope: SbpfStepScope, call: Exit.Syscall, graph: SbpfApplicationGraph) {
     val invocation = Syscall(scope, call)
@@ -43,6 +43,7 @@ internal class Syscall(val scope: SbpfStepScope, val call: Exit.Syscall) {
         "sol_log_pubkey" -> readBytes(arg(1), InputSpec.PUBKEY_SIZE)?.let { log(ProgramLog.Pubkey(it)) } ?: false
         "sol_memcpy_", "sol_memmove_" -> copy()
         "sol_memset_" -> fill()
+        "sol_memcmp_" -> compare()
         "abort" -> fail(SbpfResult.SyscallError("Abort"))
         else -> unsupported("unknown syscall")
     }
@@ -59,7 +60,7 @@ internal class Syscall(val scope: SbpfStepScope, val call: Exit.Syscall) {
 
     private fun stringCall(): Boolean {
         val length = arg(2).constValue() ?: return unsupported("symbolic length")
-        if (length > MAX_STRING_BYTES) return unsupported("length exceeds $MAX_STRING_BYTES")
+        if (length > MAX_BYTEWISE_LENGTH) return unsupported("length exceeds $MAX_BYTEWISE_LENGTH")
         val bytes = readBytes(arg(1), length.toInt()) ?: return false
         scope.check(ctx.validUtf8(bytes)) { result = SbpfResult.SyscallError("InvalidString") } ?: return false
         val text = ProgramLog.Text(bytes)
