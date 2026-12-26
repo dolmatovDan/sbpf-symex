@@ -281,7 +281,7 @@ enum class InputFieldKind {
 // entry is the index of the input entry the field belongs to, null for the fields outside entries.
 data class InputField(val entry: Int?, val kind: InputFieldKind)
 
-private const val BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+internal const val BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 // Base58 as Solana uses it for public keys: big-endian base-58 number, each leading '1' is a leading zero byte.
 fun decodeBase58(text: String): ByteArray {
