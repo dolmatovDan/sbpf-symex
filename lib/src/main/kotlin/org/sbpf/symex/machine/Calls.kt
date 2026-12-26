@@ -1,5 +1,6 @@
 package org.sbpf.symex.machine
 
+import io.ksmt.expr.KBitVec64Value
 import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Fault
 import org.sbpf.symex.ir.Step
@@ -16,10 +17,10 @@ internal fun SbpfState.enterFunction(graph: SbpfApplicationGraph, target: Step, 
     // A call at the end of .text can still fail in the callee. Overrun happens only if it returns.
     val returnSite = next?.let(graph::blockEntry) ?: Exit.Trap(pc + 1, Fault.ExecutionOverrun)
     callStack.push(graph.methodOf(target), returnSite)
+    val framePointer = nextFramePointer()
     val registers = registerExprs()
     memory.stack.push(REGISTER_COUNT)
     for (i in 0..9) memory.stack.writeRegister(i, registers[i])
-    val framePointer = ctx.mkBvAddExpr(registers[10], ctx.mkBv(STACK_FRAME_SIZE.toLong()))
     memory.stack.writeRegister(10, framePointer)
     newStep(target)
 }
@@ -29,4 +30,36 @@ internal fun SbpfState.returnToCaller() {
     val registers = memory.stack.pop()
     for (i in 0..5) memory.stack.writeRegister(i, checkNotNull(registers[i]))
     newStep(checkNotNull(callStack.pop()))
+}
+
+private fun SbpfState.nextFramePointer() =
+    ctx.mkBvAddExpr(memory.stack.readRegister(10, ctx.bv64Sort), ctx.mkBv(STACK_FRAME_SIZE.toLong()))
+
+internal fun SbpfStepScope.callx(graph: SbpfApplicationGraph, call: Exit.Callx) {
+    if (!calcOnState { checkCallDepth() }) return
+    val slot = calcOnState {
+        val address = memory.stack.readRegister(call.reg, ctx.bv64Sort)
+        val offset = ctx.mkBvSubExpr(address, ctx.mkBv(graph.textVaddr.toLong()))
+        ctx.mkBvLogicalShiftRightExpr(offset, ctx.mkBv(3L))
+    }
+    if (slot !is KBitVec64Value) throw NotImplementedError("pc ${call.pc}: symbolic callx")
+    val pc = slot.longValue.toULong()
+    doWithState {
+        if (pc >= graph.textSlots.toULong()) callOutsideText() else callSlot(graph, call, pc.toInt())
+    }
+}
+
+private fun SbpfState.callOutsideText() {
+    // The VM has already advanced r10 when it checks the target. There is no callee to execute or return from.
+    memory.stack.writeRegister(10, nextFramePointer())
+    result = SbpfResult.Failed(Fault.CallOutsideTextSegment)
+}
+
+private fun SbpfState.callSlot(graph: SbpfApplicationGraph, call: Exit.Callx, pc: Int) {
+    val target = graph.instructionAt(pc)
+    if (target == null) {
+        result = SbpfResult.Unsupported("pc ${call.pc}: missing instruction at callx target $pc")
+        return
+    }
+    enterFunction(graph, target, call.pc, call.next)
 }

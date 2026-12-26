@@ -29,7 +29,7 @@ class PathResult(
     val status: PathStatus,
     // On Failure: the instruction error as the runner names it (the Debug form of InstructionError).
     val error: String?,
-    // On Failure: what happened inside the machine (the IR fault, the access, the exit code), for tests and messages.
+    // On Failure: what happened inside the machine (the VM fault, the access, the exit code), for tests and messages.
     val detail: String?,
     // r0–r10 at the end of the path.
     val registers: List<ULong>,

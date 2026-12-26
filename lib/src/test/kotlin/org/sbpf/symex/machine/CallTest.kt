@@ -44,7 +44,7 @@ class CallTest {
     }
 
     @Test
-    fun sharedMemoryAcrossFrames() {
+    fun sharedMemoryAcrossFrames() = listOf(0, 3).forEach { version ->
         val ir = module(
             function(
                 "entrypoint",
@@ -60,12 +60,13 @@ class CallTest {
                     exit = Exit.Return(6),
                 ),
             ),
+            sbpfVersion = version,
         )
         assertEquals(42uL, pathOf(ir).registers[2])
     }
 
     @Test
-    fun recursiveEntryDepth() {
+    fun recursiveEntryDepth() = listOf(0, 3).forEach { version ->
         fun recurse(frames: Int) = module(
             function(
                 "entrypoint",
@@ -81,6 +82,7 @@ class CallTest {
                 block(1, exit = Exit.Call(1, target = 0, next = 2)),
                 block(2, exit = Exit.Return(2)),
             ),
+            sbpfVersion = version,
         )
         val ok = pathOf(recurse(64))
         assertEquals(PathStatus.Success, ok.status)
@@ -93,11 +95,12 @@ class CallTest {
     }
 
     @Test
-    fun lastCallOverrunsOnlyOnReturn() {
+    fun lastCallOverrunsOnlyOnReturn() = listOf(0, 3).forEach { version ->
         fun lastCall(exit: Exit) = module(
             function("callee", block(0, assign(0, 0, imm(1uL)), exit = exit)),
             function("entrypoint", block(2, exit = Exit.Call(2, target = 0, next = null))),
             entrypoint = 2,
+            sbpfVersion = version,
         )
         val path = pathOf(lastCall(Exit.Return(1)))
         assertEquals("ExecutionOverrun", path.detail)

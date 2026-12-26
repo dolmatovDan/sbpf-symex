@@ -51,13 +51,15 @@ fun module(
     entrypoint: Int = functions.first().entry,
     sbpfVersion: Int = 3,
     rodata: ByteArray = ByteArray(0),
+    textVaddr: ULong = 0x100000000uL,
+    addressTaken: List<Int> = emptyList(),
 ) = IrModule(
     formatVersion = 1,
     sbpfVersion = sbpfVersion,
     entrypoint = entrypoint,
-    textVaddr = 0x100000000uL,
+    textVaddr = textVaddr,
     roRegion = RoRegion(if (sbpfVersion == 0) MM_RODATA_V0_START else MM_RODATA_V3_START, rodata),
-    addressTaken = emptyList(),
+    addressTaken = addressTaken,
     functions = functions.toList(),
 )
 

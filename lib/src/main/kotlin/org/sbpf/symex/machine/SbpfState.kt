@@ -87,14 +87,14 @@ class SbpfState(
 // One field for the path outcome: "finished" and "failed" are mutually exclusive, like JcMethodResult in JcState.
 // Names of the errors in runner terms are given by PathResult (result/PathResult.kt).
 sealed interface SbpfResult {
-    // The entry point's exit was executed with r0 = 0 and the runtime accepted the accounts.
+    // The root frame exited with r0 = 0 and the runtime accepted the accounts.
     data object Exited : SbpfResult
 
-    // The entry point's exit was executed with r0 != 0: the program's error code, which the runtime turns into an
+    // The root frame exited with r0 != 0: the program's error code, which the runtime turns into an
     // instruction error.
     data object ErrorCode : SbpfResult
 
-    // The path ended with a VM error: a check failed or a trap was reached.
+    // A VM fault reported by a check, a trap or the interpreter itself.
     data class Failed(val fault: Fault) : SbpfResult
 
     // A load or store of `width` bytes at addr outside the regions, or a store into a read-only one. Not an IR

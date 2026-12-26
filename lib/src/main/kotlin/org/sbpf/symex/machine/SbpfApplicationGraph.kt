@@ -1,10 +1,13 @@
 package org.sbpf.symex.machine
 
 import org.sbpf.symex.ir.Exit
+import org.sbpf.symex.ir.Expr
+import org.sbpf.symex.ir.Fault
 import org.sbpf.symex.ir.IrBlock
 import org.sbpf.symex.ir.IrFunction
 import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.Step
+import org.sbpf.symex.ir.Stmt
 import org.usvm.statistics.ApplicationGraph
 
 // A step is a statement or a block exit. A statement's successor is the next step of its block; an exit's successors
@@ -28,6 +31,40 @@ class SbpfApplicationGraph(module: IrModule) : ApplicationGraph<IrFunction, Step
             }
         }
     }
+
+    internal val textVaddr = module.textVaddr
+
+    // A callx may land in the middle of a block. Keep the check preceding its instruction at the same pc.
+    private val instructions by lazy {
+        buildMap {
+            for (block in blocks.values) {
+                for (step in steps(block)) {
+                    val pc = step.pc ?: continue
+                    putIfAbsent(pc, step)
+                    // In verified text a constant assignment spanning two slots is lddw. Its second slot has
+                    // opcode zero: a callx there traces that slot, then fails with UnsupportedInstruction.
+                    if (step is Stmt.Assign && step.value is Expr.Const) {
+                        val next = successors.getValue(step).single()
+                        val after = next.pc ?: (next as Exit.Next).target
+                        if (after == pc + 2) {
+                            val trap = Exit.Trap(pc + 1, Fault.UnsupportedInstruction)
+                            put(pc + 1, trap)
+                            stepFunction[trap] = methodOf(step)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // lift.rs adds a trap at the end if the last instruction can fall through (including a final two-slot lddw).
+    internal val textSlots by lazy {
+        val last = instructions.keys.max()
+        val exit = instructions.getValue(last)
+        if (exit is Exit.Trap && exit.error == Fault.ExecutionOverrun) last else last + 1
+    }
+
+    internal fun instructionAt(pc: Int): Step? = instructions[pc]
 
     private val predecessors = successors.entries
         .flatMap { (step, next) -> next.map { it to step } }

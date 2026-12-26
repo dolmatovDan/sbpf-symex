@@ -44,6 +44,7 @@ enum class Fault {
     UnsupportedInstruction,
     ExecutionOverrun,
     CallDepthExceeded,
+    CallOutsideTextSegment,
 }
 
 // A machine step: a statement or a block exit. It is absent from JSON; it is the common node type of the program graph.

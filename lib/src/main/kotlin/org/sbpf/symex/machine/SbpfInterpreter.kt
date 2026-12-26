@@ -76,8 +76,8 @@ class SbpfInterpreter(
             is Exit.Call -> scope.doWithState {
                 if (checkCallDepth()) enterFunction(graph, graph.blockEntry(step.target), step.pc, step.next)
             }
-            is Exit.Callx, is Exit.Syscall ->
-                throw NotImplementedError("pc ${step.pc}: ${step::class.simpleName} is not supported yet")
+            is Exit.Callx -> scope.callx(graph, step)
+            is Exit.Syscall -> throw NotImplementedError("pc ${step.pc}: Syscall is not supported yet")
         }
         return scope.stepResult()
     }

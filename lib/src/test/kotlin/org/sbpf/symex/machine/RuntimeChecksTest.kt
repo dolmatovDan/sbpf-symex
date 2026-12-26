@@ -59,7 +59,7 @@ class RuntimeChecksTest {
     private fun errorOf(input: InputSpec, vararg statements: Stmt): String? = pathOf(program(*statements), input).error
 
     @Test
-    fun onlyRootExitChecksBalance() {
+    fun onlyRootExitChecksBalance() = listOf(0, 3).forEach { version ->
         val input = inputOf(account(1), account(2))
         fun transfer(credit: Long) = module(
             function(
@@ -68,6 +68,7 @@ class RuntimeChecksTest {
                 block(1, *addLamports(1, 10424, credit), exit = Exit.Return(4)),
             ),
             function("debit", block(5, *addLamports(5, 80, -100), exit = Exit.Return(8))),
+            sbpfVersion = version,
         )
         val path = pathOf(transfer(100), input)
         assertEquals(PathStatus.Success, path.status)
