@@ -29,19 +29,19 @@ private const val ROOT = -2
 fun findLoops(module: IrModule): List<Loop> {
     val blocks = module.functions.flatMap { it.blocks }.associateBy { it.start }
     val exits = blocks.mapValues { it.value.exit }
-    val successors = exits.mapValues { (_, exit) -> exit.targets().filter { it in blocks } }
-    val entries = module.functions.map { it.entry }
-    val reachable = mutableSetOf<Int>()
-    markReachable(entries, successors, reachable)
-    val loops = naturalLoops(successors.filterKeys { it in reachable } + (ROOT to entries), exits)
-    if (reachable.size == blocks.size || exits.values.none { it is Exit.Callx }) return loops
+    val successors = exits.mapValues { (_, exit) -> exit.targets().filter { it in blocks } } +
+        (ROOT to module.functions.map { it.entry })
+    val reachable = reachableFromRoot(successors)
+    val loops = naturalLoops(reachable, successors, exits)
+    if (reachable.size == successors.size || exits.values.none { it is Exit.Callx }) return loops
 
     // A callx may reach blocks with no edge from any function entry. An edge back into the entry graph
     // cannot form a cycle with these blocks and must not change the entry graph's dominators.
     val isolated = (blocks.keys - reachable).associateWith { node ->
         successors.getValue(node).filterNot { it in reachable }
     }
-    return loops + naturalLoops(isolated + (ROOT to isolatedEntries(isolated)), exits)
+    val rooted = isolated + (ROOT to isolatedEntries(isolated))
+    return loops + naturalLoops(reachableFromRoot(rooted), rooted, exits)
 }
 
 // Pick one representative per source strongly connected component, even if a prologue is itself a loop.
@@ -59,8 +59,11 @@ private fun isolatedEntries(successors: Map<Int, List<Int>>): List<Int> {
     return roots(roots(successors.keys.toList()).asReversed())
 }
 
-private fun naturalLoops(successors: Map<Int, List<Int>>, exits: Map<Int, Exit>): List<Loop> {
-    val reachable = successors.keys
+// Keep breadth-first order for the dominator passes, even if the blocks are in reverse order in the IR.
+private fun reachableFromRoot(successors: Map<Int, List<Int>>): Set<Int> =
+    linkedSetOf<Int>().also { markReachable(listOf(ROOT), successors, it) }
+
+private fun naturalLoops(reachable: Set<Int>, successors: Map<Int, List<Int>>, exits: Map<Int, Exit>): List<Loop> {
     val predecessors = reachable.associateWith { mutableListOf<Int>() }
     for (node in reachable) for (next in successors.getValue(node)) predecessors.getValue(next) += node
     val dominators = dominators(reachable, ROOT, predecessors)

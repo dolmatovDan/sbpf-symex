@@ -4,6 +4,7 @@ import io.ksmt.expr.KBitVec64Value
 import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Fault
 import org.sbpf.symex.ir.Step
+import org.sbpf.symex.ir.Stmt
 import org.sbpf.symex.machine.memory.STACK_SIZE
 import org.usvm.NoSolverStateForker
 
@@ -42,7 +43,7 @@ private fun SbpfState.restoreCallerForkPoints() {
         when (node.statement) {
             is Exit.Return -> returns++
             is Exit.Call, is Exit.Callx -> if (--returns == 0) return
-            else -> Unit
+            is Stmt, is Exit.Next, is Exit.Branch, is Exit.Syscall, is Exit.Trap -> Unit
         }
         while (forkPoints.depth > 0 && forkPoints.statement.depth == node.depth) {
             forkPoints = checkNotNull(forkPoints.parent)
@@ -74,16 +75,27 @@ internal fun SbpfStepScope.callx(graph: SbpfApplicationGraph, call: Exit.Callx) 
         doWithState { result = SbpfResult.Unsupported("pc ${call.pc}: symbolic callx requires useSolverForForks=true") }
         return
     }
-    val inside = context.mkBvUnsignedLessExpr(slot, context.mkBv(graph.textSlots.toLong()))
-    fork(inside, blockOnFalseState = { callOutsideText() }) ?: return
+    val pending = calcOnState { pendingSlots }
+    if (pending == null) {
+        val inside = context.mkBvUnsignedLessExpr(slot, context.mkBv(graph.textSlots.toLong()))
+        fork(inside, blockOnFalseState = { callOutsideText() }) ?: return
+    }
 
     // address_taken is incomplete. Split off the entire slot of the current model, keeping the low address bits
-    // free. A successful fork leaves a model for the remaining slots, even if none are known function entries.
-    while (true) {
-        val pc = calcOnState { valueOf(slot) }
-        val remaining = context.mkNot(context.mkEq(slot, context.mkBv(pc.toLong())))
-        fork(remaining, blockOnFalseState = { callSlot(graph, call, pc.toInt()) }) ?: return
-    }
+    // free. Only states with a model inside the current range reach this point.
+    val pc = calcOnState { valueOf(slot) }
+    val remaining = context.mkNot(context.mkEq(slot, context.mkBv(pc.toLong())))
+    fork(remaining, blockOnFalseState = { callSlot(graph, call, pc.toInt()) }) ?: return
+
+    // Let the path selector and step limit run between models. Halving the range bounds the chain of
+    // exclusions on each path even if the address can reach every slot in the program.
+    val range = pending ?: (0 until graph.textSlots)
+    val middle = range.first + (range.last - range.first) / 2
+    fork(
+        context.mkBvUnsignedLessExpr(slot, context.mkBv(middle + 1L)),
+        blockOnTrueState = { pendingSlots = range.first..middle },
+        blockOnFalseState = { pendingSlots = middle + 1..range.last },
+    )
 }
 
 private fun SbpfState.callOutsideText() {
@@ -93,6 +105,7 @@ private fun SbpfState.callOutsideText() {
 }
 
 private fun SbpfState.callSlot(graph: SbpfApplicationGraph, call: Exit.Callx, pc: Int) {
+    pendingSlots = null
     val target = graph.instructionAt(pc)
     if (target == null) {
         result = SbpfResult.Unsupported("pc ${call.pc}: missing instruction at callx target $pc")

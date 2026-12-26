@@ -31,7 +31,7 @@ typealias SbpfStepScope = StepScope<SbpfState, SbpfType, Step, SbpfContext>
 // r0–r10.
 const val REGISTER_COUNT = 11
 
-// One step per statement or block exit.
+// A symbolic callx may take several machine steps at the same block exit.
 class SbpfInterpreter(
     private val ctx: SbpfContext,
     private val graph: SbpfApplicationGraph,

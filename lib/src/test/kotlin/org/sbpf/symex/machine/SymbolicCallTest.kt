@@ -7,11 +7,13 @@ import org.sbpf.symex.ir.Expr
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.memory.BytesMode
 import org.sbpf.symex.machine.memory.InputSpec
+import org.sbpf.symex.machine.stats.StatsMode
 import org.sbpf.symex.result.PathStatus
 import org.usvm.solver.USatResult
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -41,6 +43,40 @@ class SymbolicCallTest {
         textVaddr = base,
         addressTaken = listOf(0, 5),
     )
+
+    // All 32 slots are possible. A step budget through the first callx step must stop before enumerating them.
+    @Test
+    fun wideTargetRespectsStepLimit() {
+        val targets = 4..35
+        val ir = module(
+            function(
+                "entrypoint",
+                block(
+                    0,
+                    load(0, 3, Width.W8, reg(2)),
+                    assign(1, 3, bin(BinOp.Add, reg(3), imm(base + 32uL))),
+                    exit = Exit.Callx(2, 3, 3),
+                ),
+                block(3, exit = Exit.Return(3)),
+                *targets.map { block(it, exit = Exit.Return(it)) }.toTypedArray(),
+            ),
+            textVaddr = base,
+        )
+        val options = SbpfMachine.defaultOptions.copy(stepLimit = 3uL)
+        SbpfMachine(ir, options, input = input, statsMode = StatsMode.Time).use { machine ->
+            val failure = assertFailsWith<IllegalStateException> { machine.results() }
+            assertContains(failure.message.orEmpty(), "step limit")
+            val forks = checkNotNull(machine.stats()).machine.forks
+            assertTrue(forks.forkedStates in 1..2, "forked ${forks.forkedStates} states")
+        }
+        val paths = SbpfMachine(ir, recordTrace = true, input = input).use { it.results() }
+        assertEquals(targets.toList(), paths.map { it.pcs()[3].toInt() }.sorted())
+        for (path in paths) {
+            val pc = (path.registers[3] - base) / 8uL
+            assertEquals(listOf(0uL, 1uL, 2uL, pc, 3uL), path.pcs())
+            assertEquals(PathStatus.Success, path.status)
+        }
+    }
 
     @Test
     fun reachableSlotsAndOutsideText() {
