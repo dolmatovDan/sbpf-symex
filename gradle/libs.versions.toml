@@ -2,8 +2,6 @@
 
 [versions]
 kotlin = "2.4.10"
-# usvm commit on JitPack. Before bumping: see README, "Окружение".
-usvm = "6b2a0781a728d14ca9271b33830c8db734157e54"
 # KSMT and collections-immutable are exactly the versions usvm is built with
 # (usvm/buildSrc/src/main/kotlin/Dependencies.kt); otherwise Gradle silently bumps them for usvm too.
 ksmt = "0.5.26"
@@ -17,7 +15,6 @@ detekt = "2.0.0-alpha.6"
 [libraries]
 # usvm pulls in kotlin-bom 2.1.0, which pins kotlin-reflect to 2.1.0 next to stdlib 2.4.10.
 kotlin-bom = { module = "org.jetbrains.kotlin:kotlin-bom", version.ref = "kotlin" }
-usvm-core = { module = "com.github.UnitTestBot.usvm:usvm-core", version.ref = "usvm" }
 ksmt-core = { module = "io.ksmt:ksmt-core", version.ref = "ksmt" }
 ksmt-yices = { module = "io.ksmt:ksmt-yices", version.ref = "ksmt" }
 kotlinx-collections-immutable = { module = "org.jetbrains.kotlinx:kotlinx-collections-immutable-jvm", version.ref = "kotlinx-collections-immutable" }
