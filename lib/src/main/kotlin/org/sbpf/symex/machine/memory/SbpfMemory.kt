@@ -159,16 +159,17 @@ fun SbpfState.loadConst(addr: ULong, width: Width): UExpr<UBvSort>? {
     val model = memoryModel
     val n = width.bits / 8
     val region = model.layout.findRegion(addr, n, store = false) ?: return null
-    val bytes = List(n) { k ->
-        val byteAddr = addr + k.toULong()
-        if (region === model.layout.rodata) {
-            ctx.mkBv(model.rodata[(byteAddr - region.start).toInt()])
-        } else {
-            memory.read(memLValue(ctx.mkBv(key(byteAddr))))
-        }
-    }
+    val bytes = List(n) { k -> readByte(region, addr + k.toULong()) }
     return ctx.zextTo(Width.W64, concatBytes(bytes))
 }
+
+// The caller has checked the entire range against this region.
+internal fun SbpfState.readByte(region: MemoryRegion, addr: ULong): ByteExpr =
+    if (region === memoryModel.layout.rodata) {
+        ctx.mkBv(memoryModel.rodata[(addr - region.start).toInt()])
+    } else {
+        memory.read(memLValue(ctx.mkBv(key(addr))))
+    }
 
 // Writes value (its width is the store width) to [addr, addr + w/8); false means an AccessViolation, and then
 // nothing is written: the VM checks the whole access before touching memory.

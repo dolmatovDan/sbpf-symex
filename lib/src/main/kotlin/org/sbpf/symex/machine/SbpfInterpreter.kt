@@ -17,6 +17,7 @@ import org.sbpf.symex.machine.memory.memoryModel
 import org.sbpf.symex.machine.memory.storeConst
 import org.sbpf.symex.machine.memory.storeSymbolic
 import org.sbpf.symex.machine.stats.SbpfStats
+import org.sbpf.symex.machine.syscalls.executeSyscall
 import org.usvm.StepResult
 import org.usvm.StepScope
 import org.usvm.UBvSort
@@ -31,7 +32,7 @@ typealias SbpfStepScope = StepScope<SbpfState, SbpfType, Step, SbpfContext>
 // r0–r10.
 const val REGISTER_COUNT = 11
 
-// Registers, control flow and memory are executed; calls and syscalls are not yet.
+// Internal calls are not implemented yet.
 class SbpfInterpreter(
     private val ctx: SbpfContext,
     private val graph: SbpfApplicationGraph,
@@ -73,8 +74,10 @@ class SbpfInterpreter(
             is Exit.Return -> visitReturn(scope)
             // Like return, the path is alive: it ended with an error, and the error is a result.
             is Exit.Trap -> scope.doWithState { result = SbpfResult.Failed(step.error) }
-            is Exit.Call, is Exit.Callx, is Exit.Syscall,
-            -> throw NotImplementedError("pc ${step.pc ?: "-"}: ${step::class.simpleName} is not supported yet")
+            is Exit.Syscall -> executeSyscall(scope, step, graph)
+            is Exit.Call, is Exit.Callx -> throw NotImplementedError(
+                "pc ${step.pc ?: "-"}: ${step::class.simpleName} is not supported yet",
+            )
         }
         return scope.stepResult()
     }

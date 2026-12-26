@@ -41,6 +41,7 @@ class PathResult(
     // The accounts after the run, like accounts in the runner's response: no duplicates, in the order of their first
     // entry; on Failure the accounts as they were, since the runtime rolls the changes back.
     val accounts: List<AccountResult> = emptyList(),
+    val programLogs: List<String> = emptyList(),
 )
 
 // All values are materialized before the machine closes. Repeated entries share the same account and effective flags.
@@ -72,6 +73,7 @@ fun SbpfState.toPathResult(): PathResult {
             val code = registers[0]
             Triple(PathStatus.Failure, exitCodeError(code), "exit with r0 = 0x${code.toString(16)}")
         }
+        is SbpfResult.SyscallError -> Triple(PathStatus.Failure, "ProgramFailedToComplete", result.reason)
         is SbpfResult.Failed -> Triple(PathStatus.Failure, "ProgramFailedToComplete", result.fault.name)
         is SbpfResult.AccessViolation -> {
             val addr = valueOf(result.addr)
@@ -88,7 +90,16 @@ fun SbpfState.toPathResult(): PathResult {
         val initial = input.accounts[laid.entry].state
         if (status == PathStatus.Success) finalAccount(laid, initial) else initial.snapshot()
     }
-    return PathResult(status, error, detail, registers, traceValues(), input, accounts)
+    return PathResult(
+        status,
+        error,
+        detail,
+        registers,
+        traceValues(),
+        input,
+        accounts,
+        programLogs,
+    )
 }
 
 // Even the instruction bytes can be overwritten in mem. Only input0 and the account field symbols keep their values.
