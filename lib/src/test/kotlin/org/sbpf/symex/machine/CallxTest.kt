@@ -10,9 +10,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 class CallxTest {
-    private val base = 0x100000120uL
+    private val versions = listOf(0 to 0x100000120uL, 3 to 0x100000000uL)
 
-    private fun indirect(address: ULong, version: Int = 0, text: ULong = base) = module(
+    private fun indirect(address: ULong, version: Int, text: ULong) = module(
         function(
             "entrypoint",
             block(0, assign(0, 3, imm(address)), exit = Exit.Callx(1, reg = 3, next = 2)),
@@ -25,7 +25,7 @@ class CallxTest {
 
     @Test
     fun roundsDownInsideBlockWithoutAddressTaken() {
-        for ((version, text) in listOf(0 to base, 3 to 0x100000000uL)) {
+        for ((version, text) in versions) {
             for (offset in listOf(0uL, 7uL)) {
                 val path = pathOf(indirect(text + 4uL * 8uL + offset, version, text))
                 assertEquals(PathStatus.Success, path.status)
@@ -37,11 +37,11 @@ class CallxTest {
     }
 
     @Test
-    fun boundsBeforeNarrowing() {
+    fun boundsBeforeNarrowing() = versions.forEach { (version, base) ->
         val end = base + 6uL * 8uL
-        assertEquals(listOf(0uL, 1uL, 5uL, 2uL), pathOf(indirect(end - 1uL)).pcs())
+        assertEquals(listOf(0uL, 1uL, 5uL, 2uL), pathOf(indirect(end - 1uL, version, base)).pcs())
         for (address in listOf(base - 1uL, end, base + (1uL shl 35) + 32uL, ULong.MAX_VALUE)) {
-            val path = pathOf(indirect(address))
+            val path = pathOf(indirect(address, version, base))
             assertEquals("ProgramFailedToComplete", path.error)
             assertEquals("CallOutsideTextSegment", path.detail)
             assertEquals(listOf(0uL, 1uL), path.pcs())
@@ -50,7 +50,7 @@ class CallxTest {
     }
 
     @Test
-    fun landsOnCheckBeforeInstruction() {
+    fun landsOnCheckBeforeInstruction() = versions.forEach { (version, base) ->
         val ir = module(
             function(
                 "entrypoint",
@@ -63,6 +63,7 @@ class CallxTest {
                     exit = Exit.Return(4),
                 ),
             ),
+            sbpfVersion = version,
             textVaddr = base,
         )
         val path = pathOf(ir)
@@ -71,7 +72,7 @@ class CallxTest {
     }
 
     @Test
-    fun secondSlotOfFinalLddwIsInsideText() {
+    fun secondSlotOfFinalLddwIsInsideText() = versions.forEach { (version, base) ->
         fun call(slot: ULong) = module(
             function(
                 "entrypoint",
@@ -80,6 +81,7 @@ class CallxTest {
                 block(3, assign(3, 4, imm(ULong.MAX_VALUE)), exit = Exit.Next(5)),
                 block(5, exit = Exit.Trap(5, Fault.ExecutionOverrun)),
             ),
+            sbpfVersion = version,
             textVaddr = base,
         )
         assertEquals("ExecutionOverrun", pathOf(call(3uL)).detail)
@@ -90,7 +92,7 @@ class CallxTest {
     }
 
     @Test
-    fun missingInstructionInPartialIr() {
+    fun missingInstructionInPartialIr() = versions.forEach { (version, base) ->
         val ir = module(
             function(
                 "entrypoint",
@@ -98,17 +100,19 @@ class CallxTest {
                 block(2, exit = Exit.Return(2)),
                 block(5, exit = Exit.Return(5)),
             ),
+            sbpfVersion = version,
             textVaddr = base,
         )
         SbpfMachine(ir).use { assertIs<SbpfResult.Unsupported>(it.analyze().single().result) }
     }
 
     @Test
-    fun lastCallxReturnsPastEnd() {
+    fun lastCallxReturnsPastEnd() = versions.forEach { (version, base) ->
         val ir = module(
             function("callee", block(0, exit = Exit.Return(0))),
             function("entrypoint", block(1, assign(1, 9, imm(base)), exit = Exit.Callx(2, 9, null))),
             entrypoint = 1,
+            sbpfVersion = version,
             textVaddr = base,
         )
         val path = pathOf(ir)
@@ -117,7 +121,7 @@ class CallxTest {
     }
 
     @Test
-    fun depthPrecedesBadAddress() {
+    fun depthPrecedesBadAddress() = versions.forEach { (version, base) ->
         val ir = module(
             function(
                 "entrypoint",
@@ -126,8 +130,11 @@ class CallxTest {
                 block(2, exit = Exit.Return(2)),
                 block(3, exit = Exit.Callx(3, 0, null)),
             ),
+            sbpfVersion = version,
+            textVaddr = base,
         )
         val path = pathOf(ir)
+        assertEquals(3uL, path.pcs().last())
         assertEquals("CallDepthExceeded", path.detail)
         assertEquals(0x200040000uL, path.registers[10])
     }

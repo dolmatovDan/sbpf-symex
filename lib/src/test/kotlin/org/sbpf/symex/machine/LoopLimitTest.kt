@@ -1,5 +1,9 @@
 package org.sbpf.symex.machine
 
+import org.sbpf.symex.ir.BinOp
+import org.sbpf.symex.ir.CmpOp
+import org.sbpf.symex.ir.Exit
+import org.sbpf.symex.ir.Expr
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.memory.BytesMode
 import org.sbpf.symex.machine.memory.InputSpec
@@ -26,6 +30,30 @@ class LoopLimitTest {
             // Each path exits with r3 == bound after r3 iterations.
             assertEquals((0..limit).map { it.toULong() }.toSet(), paths.map { it.registers[3] }.toSet())
             assertTrue(paths.all { it.registers[1] == it.registers[3] })
+        }
+    }
+
+    // The loop at 4 has no incoming edge from any function entry. Only callx can reach it.
+    @Test
+    fun indirectLoop() {
+        val ir = module(
+            function(
+                "entrypoint",
+                block(
+                    0,
+                    load(0, 1, Width.W8, reg(2)),
+                    assign(1, 4, imm(0x100000020uL)),
+                    exit = Exit.Callx(2, 4, 3),
+                ),
+                block(3, exit = Exit.Return(3)),
+                block(4, exit = Exit.Branch(4, Expr.Cmp(CmpOp.Ult, reg(3), reg(1)), 5, 7)),
+                block(5, assign(5, 3, bin(BinOp.Add, reg(3), imm(1uL))), exit = Exit.Next(4, pc = 6)),
+                block(7, exit = Exit.Return(7)),
+            ),
+        )
+        for (limit in listOf(0, 3)) {
+            val paths = SbpfMachine(ir, options(limit), input = symbolicByte).use { it.results() }
+            assertEquals((0..limit).map { it.toULong() }, paths.map { it.registers[3] }.sorted())
         }
     }
 

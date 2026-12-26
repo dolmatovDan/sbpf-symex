@@ -95,13 +95,19 @@ class SymbolicCallTest {
                 block(0, exit = Exit.Branch(0, Expr.Cmp(CmpOp.Ult, reg(10), imm(0x200040000uL)), 1, 3)),
                 block(1, exit = Exit.Call(1, 0, 2)),
                 block(2, exit = Exit.Return(2)),
-                block(3, load(3, 3, Width.W8, reg(2)), exit = Exit.Callx(4, 3, null)),
+                block(
+                    3,
+                    load(3, 3, Width.W8, reg(2)),
+                    assign(4, 3, bin(BinOp.Add, reg(3), imm(base))),
+                    exit = Exit.Callx(5, 3, null),
+                ),
             ),
+            textVaddr = base,
         )
         for (options in listOf(SbpfMachine.defaultOptions, noSolverForks)) {
-            SbpfMachine(ir, options, input = input).use {
-                assertEquals("CallDepthExceeded", it.results().single().detail)
-            }
+            val path = SbpfMachine(ir, options, recordTrace = true, input = input).use { it.results().single() }
+            assertEquals(5uL, path.pcs().last())
+            assertEquals("CallDepthExceeded", path.detail)
         }
     }
 

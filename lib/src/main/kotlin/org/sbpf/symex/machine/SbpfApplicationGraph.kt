@@ -50,6 +50,7 @@ class SbpfApplicationGraph(module: IrModule) : ApplicationGraph<IrFunction, Step
                             val trap = Exit.Trap(pc + 1, Fault.UnsupportedInstruction)
                             put(pc + 1, trap)
                             stepFunction[trap] = methodOf(step)
+                            successors[trap] = emptyList()
                         }
                     }
                 }

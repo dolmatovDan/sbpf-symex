@@ -28,9 +28,30 @@ private const val ROOT = -2
 // the step limit still bounds the path.
 fun findLoops(module: IrModule): List<Loop> {
     val blocks = module.functions.flatMap { it.blocks }.associateBy { it.start }
-    val successors = blocks.mapValues { (_, block) -> block.exit.targets().filter { it in blocks } } +
-        (ROOT to module.functions.map { it.entry })
-    val reachable = reachableFrom(ROOT, successors)
+    val exits = blocks.mapValues { it.value.exit }
+    val successors = exits.mapValues { (_, exit) -> exit.targets().filter { it in blocks } }
+    val seen = mutableSetOf<Int>()
+    val loops = mutableListOf<Loop>()
+
+    // Keep the entry graph intact. A callx may also reach code with no edge from any function entry. Search
+    // those regions separately, starting at their first block in text order. Edges back to a previously searched
+    // region cannot form a cycle with the new one and must not change its dominators.
+    fun search(entries: List<Int>) {
+        val reachable = reachableFrom(entries, successors, seen)
+        val edges = reachable.associateWith { node -> successors.getValue(node).filter { it in reachable } }
+        loops += naturalLoops(edges + (ROOT to entries), exits)
+        seen += reachable
+    }
+
+    search(module.functions.map { it.entry })
+    if (exits.values.any { it is Exit.Callx }) {
+        for (start in blocks.keys) if (start !in seen) search(listOf(start))
+    }
+    return loops
+}
+
+private fun naturalLoops(successors: Map<Int, List<Int>>, exits: Map<Int, Exit>): List<Loop> {
+    val reachable = successors.keys
     val predecessors = reachable.associateWith { mutableListOf<Int>() }
     for (node in reachable) for (next in successors.getValue(node)) predecessors.getValue(next) += node
     val dominators = dominators(reachable, ROOT, predecessors)
@@ -49,7 +70,6 @@ fun findLoops(module: IrModule): List<Loop> {
             }
         }
     }
-    val exits = blocks.mapValues { it.value.exit }
     return bodies.map { (header, body) -> Loop(header, body, forkPoints(header, body, exits)) }
 }
 
@@ -77,12 +97,12 @@ private fun forkPoints(header: Int, body: Set<Int>, exits: Map<Int, Exit>): Set<
         .toSet()
 }
 
-private fun reachableFrom(entry: Int, successors: Map<Int, List<Int>>): Set<Int> {
+private fun reachableFrom(entries: List<Int>, successors: Map<Int, List<Int>>, skip: Set<Int>): Set<Int> {
     val seen = linkedSetOf<Int>()
-    val work = ArrayDeque(listOf(entry))
+    val work = ArrayDeque(entries)
     while (work.isNotEmpty()) {
         val node = work.removeFirst()
-        if (!seen.add(node)) continue
+        if (node in skip || !seen.add(node)) continue
         work += successors.getValue(node)
     }
     return seen

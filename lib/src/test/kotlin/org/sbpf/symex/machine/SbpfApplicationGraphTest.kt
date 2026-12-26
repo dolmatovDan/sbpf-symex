@@ -90,6 +90,15 @@ class SbpfApplicationGraphTest {
     }
 
     @Test
+    fun secondSlotTrapHasNoSuccessors() {
+        val f = function("f", block(0, assign(0, 3, imm(1uL)), exit = Exit.Return(2)))
+        val g = SbpfApplicationGraph(module(f))
+        val second = requireNotNull(g.instructionAt(1))
+        assertEquals(f, g.methodOf(second))
+        assertEquals(emptyList(), g.successors(second).toList())
+    }
+
+    @Test
     fun missingTarget() {
         assertFailsWith<IllegalArgumentException> {
             SbpfApplicationGraph(module(function("f", block(0, exit = Exit.Next(target = 9)))))
