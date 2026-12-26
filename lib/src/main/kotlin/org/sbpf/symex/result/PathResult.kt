@@ -7,6 +7,7 @@ import org.sbpf.symex.machine.SbpfResult
 import org.sbpf.symex.machine.SbpfState
 import org.sbpf.symex.machine.byteValue
 import org.sbpf.symex.machine.memory.AccountField
+import org.sbpf.symex.machine.memory.InputLayout
 import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.memory.accountField
 import org.sbpf.symex.machine.memory.initialInputByte
@@ -35,10 +36,21 @@ class PathResult(
     val registers: List<ULong>,
     // r0–r10 and pc before each instruction; empty if the trace was not recorded.
     val trace: List<List<ULong>>,
+    // The original input evaluated in the same model as the registers and trace.
+    val input: ConcreteInput,
     // The accounts after the run, like accounts in the runner's response: no duplicates, in the order of their first
     // entry; on Failure the accounts as they were, since the runtime rolls the changes back.
     val accounts: List<AccountResult> = emptyList(),
 )
+
+// All values are materialized before the machine closes. Repeated entries share the same account and effective flags.
+class ConcreteInput(
+    val programId: ByteArray,
+    val instructionData: ByteArray,
+    val accounts: List<AccountInput>,
+)
+
+class AccountInput(val state: AccountResult, val isSigner: Boolean, val isWritable: Boolean)
 
 // An account in runner terms: key and owner as 32 bytes, lamports, data, executable.
 class AccountResult(
@@ -71,41 +83,57 @@ fun SbpfState.toPathResult(): PathResult {
         is SbpfResult.InstructionError -> Triple(PathStatus.Failure, result.name, result.name)
         is SbpfResult.Unsupported -> throw NotImplementedError(result.reason)
     }
-    return PathResult(status, error, detail, registers, traceValues(), accounts(after = status == PathStatus.Success))
+    val input = concreteInput()
+    val accounts = memoryModel.layout.input.layout.accounts.map { laid ->
+        val initial = input.accounts[laid.entry].state
+        if (status == PathStatus.Success) finalAccount(laid, initial) else initial
+    }
+    return PathResult(status, error, detail, registers, traceValues(), input, accounts)
 }
 
-// The full input entries. After a successful run owner, lamports and data are read back from the input region in mem,
-// where the program wrote them directly; before it (a failed run is rolled back) they come from the input symbols.
-// The key is never taken back: the runtime reads only lamports, data_len and owner (serialization.rs:612-698), so a
-// key the program overwrote stays the original. Values come from the path's model. The data length is the one
-// serialized: a run that changes it does not end in success (RuntimeChecks).
-private fun SbpfState.accounts(after: Boolean): List<AccountResult> {
-    val input = memoryModel.layout.input
-    return input.layout.accounts.map { laid ->
-        val spec = laid.account
-        val keySymbol = accountField(laid.entry, AccountField.Key)
-        val key = ByteArray(InputSpec.PUBKEY_SIZE) {
-            byteValue(ctx.mkBvExtractExpr(8 * it + 7, 8 * it, keySymbol).asExpr(ctx.bv8Sort))
-        }
-        fun bytes(offset: Int, length: Int) = ByteArray(length) { byteValue(inputByte(offset + it)) }
-        if (after) {
-            AccountResult(
-                key = key,
-                owner = bytes(laid.owner, InputSpec.PUBKEY_SIZE),
-                lamports = valueOf(inputValue(laid.lamports, 8)),
-                data = bytes(laid.data, laid.dataLength),
-                executable = spec.executable,
-            )
-        } else {
-            AccountResult(
-                key = key,
-                owner = spec.owner,
-                lamports = valueOf(accountField(laid.entry, AccountField.Lamports)),
-                data = ByteArray(laid.dataLength) { byteValue(initialInputByte(laid.data + it)) },
-                executable = spec.executable,
-            )
+// Even the instruction bytes can be overwritten in mem. Only input0 and the account field symbols keep their values.
+private fun SbpfState.concreteInput(): ConcreteInput {
+    val spec = memoryModel.layout.input
+    val accounts = buildList<AccountInput> {
+        for (entry in spec.layout.entries) {
+            when (entry) {
+                is InputLayout.AccountEntry -> add(initialAccount(entry))
+                is InputLayout.DuplicateEntry -> add(get(entry.of))
+            }
         }
     }
+    return ConcreteInput(spec.programId.copyOf(), initialBytes(spec.layout.ixOffset, spec.ix.length), accounts)
+}
+
+private fun SbpfState.initialBytes(offset: Int, length: Int) =
+    ByteArray(length) { byteValue(initialInputByte(offset + it)) }
+
+private fun SbpfState.initialAccount(laid: InputLayout.AccountEntry): AccountInput {
+    val keySymbol = accountField(laid.entry, AccountField.Key)
+    val state = AccountResult(
+        key = ByteArray(InputSpec.PUBKEY_SIZE) {
+            byteValue(ctx.mkBvExtractExpr(8 * it + 7, 8 * it, keySymbol).asExpr(ctx.bv8Sort))
+        },
+        owner = laid.account.owner.copyOf(),
+        lamports = valueOf(accountField(laid.entry, AccountField.Lamports)),
+        data = initialBytes(laid.data, laid.dataLength),
+        executable = laid.account.executable,
+    )
+    val signer = byteValue(accountField(laid.entry, AccountField.IsSigner).asExpr(ctx.bv8Sort))
+    return AccountInput(state, signer == 1.toByte(), laid.account.isWritable)
+}
+
+// The runtime takes back only owner, lamports and data, never an overwritten key (serialization.rs:612-698).
+// A run that changes the serialized data length does not end in success (RuntimeChecks).
+private fun SbpfState.finalAccount(laid: InputLayout.AccountEntry, initial: AccountResult): AccountResult {
+    fun bytes(offset: Int, length: Int) = ByteArray(length) { byteValue(inputByte(offset + it)) }
+    return AccountResult(
+        key = initial.key,
+        owner = bytes(laid.owner, InputSpec.PUBKEY_SIZE),
+        lamports = valueOf(inputValue(laid.lamports, 8)),
+        data = bytes(laid.data, laid.dataLength),
+        executable = initial.executable,
+    )
 }
 
 // InstructionError::from(u64) (solana-instruction-error 2.5.0): builtin errors are their number shifted left by 32
