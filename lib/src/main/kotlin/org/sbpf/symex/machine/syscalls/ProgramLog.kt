@@ -4,13 +4,30 @@ import org.sbpf.symex.machine.SbpfContext
 import org.sbpf.symex.machine.SbpfState
 import org.sbpf.symex.machine.byteValue
 import org.sbpf.symex.machine.memory.ByteExpr
+import org.sbpf.symex.machine.memory.encodeBase58
+import org.sbpf.symex.machine.valueOf
 import org.usvm.UBoolExpr
+import org.usvm.UBvSort
+import org.usvm.UExpr
 
 // Capture terms at the call site and evaluate them only in the model of the finished path.
-class ProgramLog(private val bytes: List<ByteExpr>) {
-    fun render(state: SbpfState): String =
-        ByteArray(bytes.size) { state.byteValue(bytes[it]) }.decodeToString(throwOnInvalidSequence = true)
+sealed interface ProgramLog {
+    fun render(state: SbpfState): String
+
+    class Text(private val bytes: List<ByteExpr>) : ProgramLog {
+        override fun render(state: SbpfState) = state.evaluate(bytes).decodeToString(throwOnInvalidSequence = true)
+    }
+
+    class Numbers(private val values: List<UExpr<UBvSort>>) : ProgramLog {
+        override fun render(state: SbpfState) = values.joinToString { "0x" + state.valueOf(it).toString(16) }
+    }
+
+    class Pubkey(private val bytes: List<ByteExpr>) : ProgramLog {
+        override fun render(state: SbpfState) = encodeBase58(state.evaluate(bytes))
+    }
 }
+
+private fun SbpfState.evaluate(bytes: List<ByteExpr>) = ByteArray(bytes.size) { byteValue(bytes[it]) }
 
 // A continuation is required exactly one, two or three bytes after a suitable lead.
 // The four special second-byte bounds exclude overlong forms, surrogates and values above U+10FFFF.

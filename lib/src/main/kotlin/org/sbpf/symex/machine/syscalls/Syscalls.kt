@@ -8,7 +8,9 @@ import org.sbpf.symex.machine.SbpfContext
 import org.sbpf.symex.machine.SbpfResult
 import org.sbpf.symex.machine.SbpfStepScope
 import org.sbpf.symex.machine.check
+import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.newStep
+import org.sbpf.symex.machine.valueOf
 import org.usvm.UBvSort
 import org.usvm.UExpr
 
@@ -38,16 +40,36 @@ internal class Syscall(val scope: SbpfStepScope, val call: Exit.Syscall) {
 
     // True only when the successful side is still live.
     fun execute(): Boolean = when (call.name) {
-        "sol_log_" -> log()
+        "sol_log_", "sol_panic_" -> stringCall()
+        "sol_log_64_" -> log(ProgramLog.Numbers((1..5).map(::arg)))
+        "sol_log_pubkey" -> readBytes(arg(1), InputSpec.PUBKEY_SIZE)?.let { log(ProgramLog.Pubkey(it)) } ?: false
+        "abort" -> fail(SbpfResult.SyscallError("Abort"))
         else -> unsupported("unknown syscall")
     }
 
-    private fun log(): Boolean {
+    fun fail(error: SbpfResult): Boolean {
+        scope.doWithState { result = error }
+        return false
+    }
+
+    private fun log(message: ProgramLog): Boolean {
+        scope.doWithState { programLogs = programLogs.add(message) }
+        return true
+    }
+
+    private fun stringCall(): Boolean {
         val length = arg(2).constant() ?: return unsupported("symbolic length")
         if (length > MAX_STRING_BYTES) return unsupported("length exceeds $MAX_STRING_BYTES")
         val bytes = readBytes(arg(1), length.toInt()) ?: return false
         scope.check(ctx.validUtf8(bytes)) { result = SbpfResult.SyscallError("InvalidString") } ?: return false
-        scope.doWithState { programLogs = programLogs.add(ProgramLog(bytes)) }
-        return true
+        val text = ProgramLog.Text(bytes)
+        if (call.name == "sol_log_") return log(text)
+        val line = arg(3)
+        val column = arg(4)
+        return fail(
+            SbpfResult.SyscallError("Panic") {
+                "Panic: ${text.render(this)}:${valueOf(line)}:${valueOf(column)}"
+            },
+        )
     }
 }

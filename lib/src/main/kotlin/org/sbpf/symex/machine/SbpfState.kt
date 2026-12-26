@@ -100,7 +100,10 @@ sealed interface SbpfResult {
     // The path ended with a VM error: a check failed or a trap was reached.
     data class Failed(val fault: Fault) : SbpfResult
 
-    data class SyscallError(val reason: String) : SbpfResult
+    class SyscallError(
+        val reason: String,
+        val detail: SbpfState.() -> String = { reason },
+    ) : SbpfResult
 
     // A load or store of `width` bytes at addr outside the regions, or a store into a read-only one. Not an IR
     // Fault: the IR has no memory checks, the memory model decides (sbpf-ir/docs/ir.md, "load/store"). The address is

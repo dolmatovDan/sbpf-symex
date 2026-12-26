@@ -73,7 +73,7 @@ fun SbpfState.toPathResult(): PathResult {
             val code = registers[0]
             Triple(PathStatus.Failure, exitCodeError(code), "exit with r0 = 0x${code.toString(16)}")
         }
-        is SbpfResult.SyscallError -> Triple(PathStatus.Failure, "ProgramFailedToComplete", result.reason)
+        is SbpfResult.SyscallError -> Triple(PathStatus.Failure, "ProgramFailedToComplete", result.detail(this))
         is SbpfResult.Failed -> Triple(PathStatus.Failure, "ProgramFailedToComplete", result.fault.name)
         is SbpfResult.AccessViolation -> {
             val addr = valueOf(result.addr)

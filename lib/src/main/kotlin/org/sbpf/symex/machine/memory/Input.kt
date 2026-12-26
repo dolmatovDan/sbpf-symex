@@ -283,6 +283,18 @@ data class InputField(val entry: Int?, val kind: InputFieldKind)
 
 internal const val BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
+internal fun encodeBase58(bytes: ByteArray): String {
+    val digits = StringBuilder()
+    var number = BigInteger(1, bytes)
+    val radix = BigInteger.valueOf(58)
+    while (number.signum() > 0) {
+        val (quotient, remainder) = number.divideAndRemainder(radix)
+        digits.append(BASE58_ALPHABET[remainder.toInt()])
+        number = quotient
+    }
+    return "1".repeat(bytes.takeWhile { it == 0.toByte() }.size) + digits.reverse()
+}
+
 // Base58 as Solana uses it for public keys: big-endian base-58 number, each leading '1' is a leading zero byte.
 fun decodeBase58(text: String): ByteArray {
     var number = BigInteger.ZERO
