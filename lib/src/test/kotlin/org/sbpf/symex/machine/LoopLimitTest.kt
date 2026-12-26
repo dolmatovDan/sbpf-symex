@@ -57,6 +57,37 @@ class LoopLimitTest {
         }
     }
 
+    // The target (10) precedes the loop in control flow, but follows its body in text. Both arms of the
+    // symbolic branch rejoin before the concrete loop test, so even a zero limit must retain all paths.
+    @Test
+    fun indirectLoopWithPrologueAfterBody() {
+        val ir = module(
+            function(
+                "entrypoint",
+                block(
+                    0,
+                    load(0, 1, Width.W8, reg(2)),
+                    assign(1, 4, imm(0x100000050uL)),
+                    exit = Exit.Callx(2, 4, 3),
+                ),
+                block(3, exit = Exit.Return(3)),
+                block(4, exit = Exit.Next(7, pc = 4)),
+                block(5, exit = Exit.Branch(5, Expr.Cmp(CmpOp.Eq, reg(1), reg(3)), 4, 6)),
+                block(6, exit = Exit.Next(7, pc = 6)),
+                block(
+                    7,
+                    assign(7, 3, bin(BinOp.Add, reg(3), imm(1uL))),
+                    exit = Exit.Branch(8, Expr.Cmp(CmpOp.Ult, reg(3), imm(2uL)), 5, 9),
+                ),
+                block(9, exit = Exit.Return(9)),
+                block(10, exit = Exit.Next(5, pc = 10)),
+            ),
+        )
+        val paths = SbpfMachine(ir, options(0), input = symbolicByte).use { it.results() }
+        assertEquals(listOf(2uL, 2uL, 2uL), paths.map { it.registers[3] })
+        assertEquals(setOf(0uL, 1uL, 2uL), paths.map { it.registers[1].coerceAtMost(2uL) }.toSet())
+    }
+
     // A loop with a constant bound forks nowhere, so its iterations are not counted: 100 of them pass a limit of 2.
     @Test
     fun concreteLoopRunsToTheEnd() {

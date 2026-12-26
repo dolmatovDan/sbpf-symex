@@ -59,7 +59,7 @@ private fun dataDifference(expected: ByteArray, actual: ByteArray): String? {
 }
 
 // The first mismatching trace entry, where the error starts; null if the traces match.
-private fun firstTraceDifference(expected: List<List<ULong>>, actual: List<List<ULong>>): String? {
+internal fun firstTraceDifference(expected: List<List<ULong>>, actual: List<List<ULong>>): String? {
     val index = expected.indices.firstOrNull { it >= actual.size || expected[it] != actual[it] }
         ?: if (actual.size > expected.size) expected.size else return null
     val expectedEntry = expected.getOrNull(index)

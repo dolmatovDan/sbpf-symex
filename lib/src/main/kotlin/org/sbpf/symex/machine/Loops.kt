@@ -14,8 +14,8 @@ class Loop(val header: Int, val body: Set<Int>, val forkPoints: Set<Step>) {
     override fun toString() = "loop at $header, body $body"
 }
 
-// A virtual root with an edge to every function entry: functions are reached by calls, which the block graph does
-// not contain (a call continues at its return site). Not a block start (those are pcs, non-negative).
+// Virtual root for each search: all function entries, or the entries of an isolated region reached by callx.
+// A call continues at its return site in the block graph. Block starts are non-negative.
 private const val ROOT = -2
 
 // Natural loops: a back edge u -> h with h dominating u; the body is h plus everything that reaches u without
@@ -34,8 +34,8 @@ fun findLoops(module: IrModule): List<Loop> {
     val loops = mutableListOf<Loop>()
 
     // Keep the entry graph intact. A callx may also reach code with no edge from any function entry. Search
-    // those regions separately, starting at their first block in text order. Edges back to a previously searched
-    // region cannot form a cycle with the new one and must not change its dominators.
+    // those regions separately. An edge back into a previous region cannot form a cycle with the new one
+    // and must not change the previous region's dominators.
     fun search(entries: List<Int>) {
         val reachable = reachableFrom(entries, successors, seen)
         val edges = reachable.associateWith { node -> successors.getValue(node).filter { it in reachable } }
@@ -45,6 +45,10 @@ fun findLoops(module: IrModule): List<Loop> {
 
     search(module.functions.map { it.entry })
     if (exits.values.any { it is Exit.Callx }) {
+        // A prologue can follow the body in the IR. Start at blocks with no predecessors before choosing
+        // a representative in IR order for the remaining cycles without a static entry.
+        val entries = blocks.keys - seen - successors.values.flatten().toSet()
+        if (entries.isNotEmpty()) search(entries.toList())
         for (start in blocks.keys) if (start !in seen) search(listOf(start))
     }
     return loops
