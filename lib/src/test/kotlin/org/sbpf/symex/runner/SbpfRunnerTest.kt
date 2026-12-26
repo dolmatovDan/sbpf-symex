@@ -25,7 +25,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-// Only our wrapper is tested here: the runner's own behavior is covered by sbpf-ir tests (asm, registers_and_trace).
+// Tests the runner wrapper and compares concrete paths with their replays in Mollusk.
 class SbpfRunnerTest {
     private val runner = SbpfRunner.fromSystemProperty()
     private val alu64 = runner.examples.resolve("asm/alu64.json")

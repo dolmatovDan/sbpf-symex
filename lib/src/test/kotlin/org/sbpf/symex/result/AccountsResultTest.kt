@@ -138,6 +138,8 @@ class AccountsResultTest {
         assertContentEquals(PROGRAM_ID, path.input.programId)
         assertContentEquals(ByteArray(0), path.input.instructionData)
         assertEquals(2, path.accounts.size)
+        assertContentEquals(key0, path.accounts[0].key)
+        assertContentEquals(key1, path.accounts[1].key)
         assertEquals(4, path.input.accounts.size)
         path.input.accounts.forEachIndexed { index, entry ->
             val second = index >= 2
