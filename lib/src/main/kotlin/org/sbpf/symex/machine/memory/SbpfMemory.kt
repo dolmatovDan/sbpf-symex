@@ -14,6 +14,7 @@ import org.usvm.UBoolExpr
 import org.usvm.UBvSort
 import org.usvm.UConcreteHeapRef
 import org.usvm.UExpr
+import org.usvm.api.fillRange
 import org.usvm.collection.array.UArrayIndexLValue
 import org.usvm.collection.array.UArrayRegion
 import org.usvm.collection.array.UArrayRegionId
@@ -207,6 +208,11 @@ fun SbpfState.storeSymbolic(addr: UExpr<UBvSort>, value: UExpr<UBvSort>) {
     for (k in 0 until value.bits / 8) {
         memory.write(memLValue(ctx.symbolicKey(byteAddr(addr, k))), byteOf(value, k), ctx.trueExpr)
     }
+}
+
+// The complete writable range fits in one slot, so the inclusive end cannot wrap.
+internal fun SbpfState.fillBytes(dst: UExpr<UBvSort>, value: UExpr<UBvSort>, size: Int) = with(ctx) {
+    memory.fillRange(memoryModel.mem, SbpfType, bv8Sort, symbolicKey(dst), mkBv(size), byteOf(value, 0), trueExpr)
 }
 
 // The caller checked the complete source and destination ranges. Capture mem before any writes.

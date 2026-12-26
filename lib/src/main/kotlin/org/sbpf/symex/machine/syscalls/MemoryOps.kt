@@ -4,6 +4,7 @@ import org.sbpf.symex.machine.SbpfResult
 import org.sbpf.symex.machine.check
 import org.sbpf.symex.machine.constValue
 import org.sbpf.symex.machine.memory.copyBytes
+import org.sbpf.symex.machine.memory.fillBytes
 import org.usvm.UBvSort
 import org.usvm.UExpr
 
@@ -23,6 +24,16 @@ internal fun Syscall.copy(): Boolean {
     val size = writableSize(dst, length) ?: return false
     access(src, size) ?: return false
     if (dst != src) scope.doWithState { copyBytes(dst, src, size) }
+    return true
+}
+
+internal fun Syscall.fill(): Boolean {
+    val length = arg(3).constValue() ?: return unsupported("symbolic length")
+    if (length == 0uL) return true
+    val dst = arg(1)
+    val size = writableSize(dst, length) ?: return false
+    val value = arg(2)
+    scope.doWithState { fillBytes(dst, value, size) }
     return true
 }
 

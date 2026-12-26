@@ -89,21 +89,25 @@ internal class FormulaWalker {
         val found = mutableListOf<UCollectionReading<*, *, *>>()
         val work = ArrayDeque<KExpr<*>>()
         val logs = ArrayDeque<USymbolicCollectionUpdates<*, *>>()
-        val seenLogs = Collections.newSetFromMap(IdentityHashMap<USymbolicCollectionUpdates<*, *>, Boolean>())
-        readings.forEach { logs += it.collection.updates }
+        val seenLogs: MutableSet<USymbolicCollectionUpdates<*, *>> = Collections.newSetFromMap(IdentityHashMap())
+        fun push(term: KExpr<*>) {
+            if (seen.add(term)) work += term
+        }
+        fun enqueue(log: USymbolicCollectionUpdates<*, *>) {
+            if (seenLogs.add(log)) logs += log
+        }
+        readings.forEach { enqueue(it.collection.updates) }
         while (logs.isNotEmpty() || work.isNotEmpty()) {
             while (logs.isNotEmpty()) {
-                val log = logs.removeLast()
-                if (seenLogs.add(log)) collectLogTerms(log, work, logs)
+                collectLogTerms(logs.removeLast(), ::push, ::enqueue)
             }
             while (work.isNotEmpty()) {
                 val expr = work.removeLast()
-                if (!seen.add(expr)) continue
                 if (expr is UCollectionReading<*, *, *>) {
                     found += expr
-                    logs += expr.collection.updates
+                    enqueue(expr.collection.updates)
                 }
-                work += children(expr)
+                children(expr).forEach(::push)
             }
         }
         return found
@@ -112,23 +116,23 @@ internal class FormulaWalker {
     // A copy can refer to a snapshot containing earlier copies of the same memory.
     private fun collectLogTerms(
         updates: USymbolicCollectionUpdates<*, *>,
-        work: ArrayDeque<KExpr<*>>,
-        logs: ArrayDeque<USymbolicCollectionUpdates<*, *>>,
+        push: (KExpr<*>) -> Unit,
+        enqueue: (USymbolicCollectionUpdates<*, *>) -> Unit,
     ) {
         for (node in updates) {
-            work += node.guard
+            push(node.guard)
             when (node) {
                 is UPinpointUpdateNode<*, *> -> {
-                    work += keyTerms(node.key)
-                    work += pinpointValue(node)
+                    keyTerms(node.key).forEach(push)
+                    push(pinpointValue(node))
                 }
                 is URangedUpdateNode<*, *, *, *> -> {
-                    logs += node.sourceCollection.updates
+                    enqueue(node.sourceCollection.updates)
                     val adapter = node.adapter
                     if (adapter is USymbolicArrayCopyAdapter<*, *, *>) {
-                        work += keyTerms(adapter.srcFrom)
-                        work += keyTerms(adapter.dstFrom)
-                        work += keyTerms(adapter.dstTo)
+                        keyTerms(adapter.srcFrom).forEach(push)
+                        keyTerms(adapter.dstFrom).forEach(push)
+                        keyTerms(adapter.dstTo).forEach(push)
                     }
                 }
             }

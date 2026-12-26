@@ -32,17 +32,27 @@ class SyscallStatsTest {
     private class Reading(val length: Int, val count: Int)
 
     // Walk only the result of the load. Its index uses ix[1], and ix[0] can enter only via the destination key.
-    private fun measure(name: String, size: Int, dynamic: Boolean = false, same: Boolean = false): Reading {
+    private fun measure(name: String?, size: Int, dynamic: Boolean = false, same: Boolean = false): Reading {
         val dst = if (dynamic) bin(BinOp.Add, heap, reg(4)) else heap
-        val program = syscallProgram(
-            name,
+        val setup = arrayOf(
             load(0, 4, Width.W8, reg(2)),
             load(1, 5, Width.W8, at(2, 1)),
             assign(2, 1, dst),
             assign(3, 2, if (same) dst else imm(MM_STACK_START)),
             assign(4, 3, imm(size.toULong())),
-            after = listOf(load(100, 6, Width.W8, bin(BinOp.Add, heap, reg(5)))),
         )
+        val read = load(100, 6, Width.W8, bin(BinOp.Add, heap, reg(5)))
+        val program = if (name == null) {
+            module(
+                function(
+                    "entrypoint",
+                    block(0, *setup, exit = Exit.Next(100)),
+                    block(100, read, exit = Exit.Return(101)),
+                ),
+            )
+        } else {
+            syscallProgram(name, *setup, after = listOf(read))
+        }
         return SbpfMachine(program, input = symbolicInput(2), statsMode = StatsMode.Full).use { machine ->
             val term = machine.analyze().single().registerExprs()[6]
             val reads = FormulaWalker().walk(listOf(term)).readings
@@ -53,8 +63,8 @@ class SyscallStatsTest {
 
     @Test
     fun oneUpdatePerRange() {
-        val initial = measure("sol_memmove_", 0).length
-        for (name in listOf("sol_memcpy_", "sol_memmove_")) {
+        val initial = measure(null, 0).length
+        for (name in listOf("sol_memcpy_", "sol_memmove_", "sol_memset_")) {
             assertEquals(initial, measure(name, 0).length)
             assertEquals(initial + 1, measure(name, 5).length)
             assertEquals(initial + 1, measure(name, 4097).length)
