@@ -5,11 +5,12 @@ import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Fault
 import org.sbpf.symex.ir.Step
 import org.sbpf.symex.machine.memory.STACK_SIZE
+import org.usvm.NoSolverStateForker
 
 // push_frame in solana-sbpf 0.23.0 checks the incremented depth before moving r10. Our stack includes the root.
-internal fun SbpfState.checkCallDepth(): Boolean {
-    if (callStack.size < (STACK_SIZE / STACK_FRAME_SIZE).toInt()) return true
-    result = SbpfResult.Failed(Fault.CallDepthExceeded)
+internal fun SbpfStepScope.checkCallDepth(): Boolean {
+    if (calcOnState { callStack.size } < (STACK_SIZE / STACK_FRAME_SIZE).toInt()) return true
+    doWithState { result = SbpfResult.Failed(Fault.CallDepthExceeded) }
     return false
 }
 
@@ -36,16 +37,34 @@ private fun SbpfState.nextFramePointer() =
     ctx.mkBvAddExpr(memory.stack.readRegister(10, ctx.bv64Sort), ctx.mkBv(STACK_FRAME_SIZE.toLong()))
 
 internal fun SbpfStepScope.callx(graph: SbpfApplicationGraph, call: Exit.Callx) {
-    if (!calcOnState { checkCallDepth() }) return
+    if (!checkCallDepth()) return
     val slot = calcOnState {
         val address = memory.stack.readRegister(call.reg, ctx.bv64Sort)
         val offset = ctx.mkBvSubExpr(address, ctx.mkBv(graph.textVaddr.toLong()))
         ctx.mkBvLogicalShiftRightExpr(offset, ctx.mkBv(3L))
     }
-    if (slot !is KBitVec64Value) throw NotImplementedError("pc ${call.pc}: symbolic callx")
-    val pc = slot.longValue.toULong()
-    doWithState {
-        if (pc >= graph.textSlots.toULong()) callOutsideText() else callSlot(graph, call, pc.toInt())
+    if (slot is KBitVec64Value) {
+        val pc = slot.longValue.toULong()
+        doWithState {
+            if (pc >= graph.textSlots.toULong()) callOutsideText() else callSlot(graph, call, pc.toInt())
+        }
+        return
+    }
+
+    val context = calcOnState { ctx }
+    if (context.statesForkProvider === NoSolverStateForker) {
+        doWithState { result = SbpfResult.Unsupported("pc ${call.pc}: symbolic callx requires useSolverForForks=true") }
+        return
+    }
+    val inside = context.mkBvUnsignedLessExpr(slot, context.mkBv(graph.textSlots.toLong()))
+    fork(inside, blockOnFalseState = { callOutsideText() }) ?: return
+
+    // address_taken is incomplete. Split off the entire slot of the current model, keeping the low address bits
+    // free. A successful fork leaves a model for the remaining slots, even if none are known function entries.
+    while (true) {
+        val pc = calcOnState { valueOf(slot) }
+        val remaining = context.mkNot(context.mkEq(slot, context.mkBv(pc.toLong())))
+        fork(remaining, blockOnFalseState = { callSlot(graph, call, pc.toInt()) }) ?: return
     }
 }
 
