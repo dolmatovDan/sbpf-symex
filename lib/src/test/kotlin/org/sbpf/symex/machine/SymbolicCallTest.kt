@@ -44,24 +44,27 @@ class SymbolicCallTest {
         addressTaken = listOf(0, 5),
     )
 
+    // The address is in slots 4..35. Only the appended blocks lie in that range.
+    private fun dispatchTo(targets: IntRange) = module(
+        function(
+            "entrypoint",
+            block(
+                0,
+                load(0, 3, Width.W8, reg(2)),
+                assign(1, 3, bin(BinOp.Add, reg(3), imm(base + 32uL))),
+                exit = Exit.Callx(2, 3, 3),
+            ),
+            block(3, exit = Exit.Return(3)),
+            *targets.map { block(it, exit = Exit.Return(it)) }.toTypedArray(),
+        ),
+        textVaddr = base,
+    )
+
     // All 32 slots are possible. A step budget through the first callx step must stop before enumerating them.
     @Test
     fun wideTargetRespectsStepLimit() {
         val targets = 4..35
-        val ir = module(
-            function(
-                "entrypoint",
-                block(
-                    0,
-                    load(0, 3, Width.W8, reg(2)),
-                    assign(1, 3, bin(BinOp.Add, reg(3), imm(base + 32uL))),
-                    exit = Exit.Callx(2, 3, 3),
-                ),
-                block(3, exit = Exit.Return(3)),
-                *targets.map { block(it, exit = Exit.Return(it)) }.toTypedArray(),
-            ),
-            textVaddr = base,
-        )
+        val ir = dispatchTo(targets)
         val options = SbpfMachine.defaultOptions.copy(stepLimit = 3uL)
         SbpfMachine(ir, options, input = input, statsMode = StatsMode.Time).use { machine ->
             val failure = assertFailsWith<IllegalStateException> { machine.results() }
@@ -76,6 +79,16 @@ class SymbolicCallTest {
             assertEquals(listOf(0uL, 1uL, 2uL, pc, 3uL), path.pcs())
             assertEquals(PathStatus.Success, path.status)
         }
+    }
+
+    @Test
+    fun allTargetsOutsideText() {
+        val ir = dispatchTo(IntRange.EMPTY)
+        val path = SbpfMachine(ir, recordTrace = true, input = input).use { it.results().single() }
+        assertEquals("ProgramFailedToComplete", path.error)
+        assertEquals("CallOutsideTextSegment", path.detail)
+        assertEquals(entryRegisters()[10] + 4096uL, path.registers[10])
+        assertEquals(listOf(0uL, 1uL, 2uL), path.pcs())
     }
 
     @Test

@@ -29,6 +29,31 @@ class LoopsTest {
 
     private fun findLoops(function: IrFunction) = findLoops(module(function))
 
+    @Test
+    fun unreachableCallxDoesNotExposeIsolatedLoops() {
+        val f = fn(
+            block(0, exit = Exit.Return(0)),
+            block(1, exit = Exit.Callx(1, 1, 2)),
+            block(2, exit = Exit.Return(2)),
+            block(3, exit = ja(3, 3)),
+        )
+        assertEquals(emptyList(), findLoops(f))
+    }
+
+    @Test
+    fun callxInAnotherFunctionNeedsAReachableCaller() {
+        val dispatch = fn(
+            block(2, exit = Exit.Callx(2, 1, 3)),
+            block(3, exit = Exit.Return(3)),
+            block(4, exit = ja(4, 4)),
+        )
+        val ret = block(1, exit = Exit.Return(1))
+        val unused = fn(block(0, exit = Exit.Next(1)), ret)
+        val caller = fn(block(0, exit = Exit.Call(0, 2, 1)), ret)
+        assertEquals(emptyList(), findLoops(module(unused, dispatch)))
+        assertEquals(setOf(4), loopsOf(module(caller, dispatch)).keys)
+    }
+
     // do { … } while (c): the body is one block, its branch decides the iteration.
     @Test
     fun doWhile() {

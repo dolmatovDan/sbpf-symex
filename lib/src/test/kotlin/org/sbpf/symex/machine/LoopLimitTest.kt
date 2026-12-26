@@ -51,14 +51,34 @@ class LoopLimitTest {
                 block(2, exit = Exit.Branch(2, Expr.Cmp(CmpOp.Ne, reg(7), imm(0uL)), 8, 3)),
                 block(3, assign(3, 7, imm(1uL)), load(4, 3, Width.W8, reg(2)), exit = Exit.Call(5, 1, 6)),
                 block(6, assign(6, 3, imm(0uL)), exit = Exit.Next(1, pc = 7)),
-                // Both paths make another call after the fork. Its return must not hide the recursive call.
-                block(8, exit = Exit.Call(8, 10, 9)),
-                block(9, exit = Exit.Return(9)),
+                // Dispatch can add several forks at the same path depth. Both nested calls must be matched
+                // before discarding the recursive frame's branch at 1.
+                block(
+                    8,
+                    load(8, 4, Width.W8, at(2, 1)),
+                    assign(9, 4, bin(BinOp.And, reg(4), imm(24uL))),
+                    assign(10, 4, bin(BinOp.Add, reg(4), imm(0x100000070uL))),
+                    exit = Exit.Callx(11, 4, 12),
+                ),
+                block(12, exit = Exit.Call(12, 14, 13)),
+                block(13, exit = Exit.Return(13)),
             ),
-            function("leaf", block(10, exit = Exit.Return(10))),
+            function(
+                "leaf",
+                block(14, exit = Exit.Return(14)),
+                block(15, exit = Exit.Return(15)),
+                block(16, exit = Exit.Return(16)),
+                block(17, exit = Exit.Return(17)),
+            ),
         )
-        val paths = SbpfMachine(ir, options(0), recordTrace = true, input = symbolicByte).use { it.results() }
-        assertEquals(listOf(1, 2), paths.map { path -> path.pcs().count { it == 2uL } }.sorted())
+        val input = InputSpec(ByteArray(32), BytesMode.Symbolic(2))
+        val paths = SbpfMachine(ir, options(0), recordTrace = true, input = input).use { it.results() }
+        val combinations = paths.groupBy { path -> path.pcs().count { it == 2uL } }
+        assertEquals(setOf(1, 2), combinations.keys)
+        for (group in combinations.values) {
+            val targets = group.map { path -> path.pcs().let { it[it.indexOf(11uL) + 1] } }
+            assertEquals(listOf(14uL, 15uL, 16uL, 17uL), targets.sorted())
+        }
         assertTrue(paths.all { it.status == PathStatus.Success })
     }
 
