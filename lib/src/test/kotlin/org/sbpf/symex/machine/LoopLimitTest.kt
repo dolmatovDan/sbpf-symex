@@ -51,8 +51,11 @@ class LoopLimitTest {
                 block(2, exit = Exit.Branch(2, Expr.Cmp(CmpOp.Ne, reg(7), imm(0uL)), 8, 3)),
                 block(3, assign(3, 7, imm(1uL)), load(4, 3, Width.W8, reg(2)), exit = Exit.Call(5, 1, 6)),
                 block(6, assign(6, 3, imm(0uL)), exit = Exit.Next(1, pc = 7)),
-                block(8, exit = Exit.Return(8)),
+                // Both paths make another call after the fork. Its return must not hide the recursive call.
+                block(8, exit = Exit.Call(8, 10, 9)),
+                block(9, exit = Exit.Return(9)),
             ),
+            function("leaf", block(10, exit = Exit.Return(10))),
         )
         val paths = SbpfMachine(ir, options(0), recordTrace = true, input = symbolicByte).use { it.results() }
         assertEquals(listOf(1, 2), paths.map { path -> path.pcs().count { it == 2uL } }.sorted())

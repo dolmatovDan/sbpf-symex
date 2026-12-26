@@ -67,7 +67,7 @@ class SymbolicCallTest {
             val failure = assertFailsWith<IllegalStateException> { machine.results() }
             assertContains(failure.message.orEmpty(), "step limit")
             val forks = checkNotNull(machine.stats()).machine.forks
-            assertTrue(forks.forkedStates in 1..2, "forked ${forks.forkedStates} states")
+            assertEquals(2, forks.forkedStates)
         }
         val paths = SbpfMachine(ir, recordTrace = true, input = input).use { it.results() }
         assertEquals(targets.toList(), paths.map { it.pcs()[3].toInt() }.sorted())
