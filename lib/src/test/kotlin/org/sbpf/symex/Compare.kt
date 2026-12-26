@@ -17,7 +17,7 @@ import kotlin.test.fail
 // failed one they are meaningless), then the trace. The accounts are compared on every status: on failure both sides
 // give the initial ones. The trace is always compared: an intermediate value overwritten by a later write to the same
 // register is visible only there.
-// Inputs are known, so there is exactly one path.
+// DiffTest expects one path for a concrete input. ReplayTest passes one symbolic path per concrete replay.
 fun compareWithRunner(paths: List<PathResult>, outcome: Outcome) {
     assertEquals(1, paths.size, "number of paths")
     val path = paths.single()

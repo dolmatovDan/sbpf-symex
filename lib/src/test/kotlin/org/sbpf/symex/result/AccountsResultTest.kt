@@ -101,6 +101,22 @@ class AccountsResultTest {
         assertEquals(1_000_000uL, b.lamports)
     }
 
+    @Test
+    fun changingResultArraysDoesNotChangeReplayInput() {
+        val success = pathOf(program(*transfer), input())
+        val failure = pathOf(program(*transfer, assign(7, 0, imm(1uL))), input())
+        for (path in listOf(success, failure)) {
+            val result = path.accounts.first()
+            result.key.fill(0)
+            result.owner.fill(0)
+            result.data.fill(0)
+            val original = path.input.accounts.first().state
+            assertContentEquals(key0, original.key)
+            assertContentEquals(PROGRAM_ID, original.owner)
+            assertContentEquals(data0, original.data)
+        }
+    }
+
     // A store by an address computed from instruction data (symbolic, constrained to the example's byte 3) lands in
     // the data like a constant one.
     @Test

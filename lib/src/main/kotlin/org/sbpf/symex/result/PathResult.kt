@@ -86,7 +86,7 @@ fun SbpfState.toPathResult(): PathResult {
     val input = concreteInput()
     val accounts = memoryModel.layout.input.layout.accounts.map { laid ->
         val initial = input.accounts[laid.entry].state
-        if (status == PathStatus.Success) finalAccount(laid, initial) else initial
+        if (status == PathStatus.Success) finalAccount(laid, initial) else initial.snapshot()
     }
     return PathResult(status, error, detail, registers, traceValues(), input, accounts)
 }
@@ -123,12 +123,15 @@ private fun SbpfState.initialAccount(laid: InputLayout.AccountEntry): AccountInp
     return AccountInput(state, signer == 1.toByte(), laid.account.isWritable)
 }
 
+// A rollback restores the original values, but clients may edit the result without changing the replay input.
+private fun AccountResult.snapshot() = AccountResult(key.copyOf(), owner.copyOf(), lamports, data.copyOf(), executable)
+
 // The runtime takes back only owner, lamports and data, never an overwritten key (serialization.rs:612-698).
 // A run that changes the serialized data length does not end in success (RuntimeChecks).
 private fun SbpfState.finalAccount(laid: InputLayout.AccountEntry, initial: AccountResult): AccountResult {
     fun bytes(offset: Int, length: Int) = ByteArray(length) { byteValue(inputByte(offset + it)) }
     return AccountResult(
-        key = initial.key,
+        key = initial.key.copyOf(),
         owner = bytes(laid.owner, InputSpec.PUBKEY_SIZE),
         lamports = valueOf(inputValue(laid.lamports, 8)),
         data = bytes(laid.data, laid.dataLength),
