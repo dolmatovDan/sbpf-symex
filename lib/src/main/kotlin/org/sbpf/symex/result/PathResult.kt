@@ -98,7 +98,7 @@ fun SbpfState.toPathResult(): PathResult {
         traceValues(),
         input,
         accounts,
-        programLogs,
+        programLogs = programLogs.map { it.render(this) },
     )
 }
 

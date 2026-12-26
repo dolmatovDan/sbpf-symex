@@ -6,6 +6,7 @@ import org.sbpf.symex.ir.Fault
 import org.sbpf.symex.ir.IrFunction
 import org.sbpf.symex.ir.Step
 import org.sbpf.symex.machine.memory.SbpfMemoryModel
+import org.sbpf.symex.machine.syscalls.ProgramLog
 import org.usvm.PathNode
 import org.usvm.UBvSort
 import org.usvm.UCallStack
@@ -38,7 +39,7 @@ class SbpfState(
     var result: SbpfResult? = null,
     // Written by TraceObserver if tracing is enabled. Immutable list: the copy shares it with the original.
     var trace: PersistentList<TraceEntry> = persistentListOf(),
-    var programLogs: PersistentList<String> = persistentListOf(),
+    var programLogs: PersistentList<ProgramLog> = persistentListOf(),
     // Set once by initializeMemory on the initial state; the layout and the array references are the same on every
     // path, the contents live in memory.
     var memoryModelOrNull: SbpfMemoryModel? = null,

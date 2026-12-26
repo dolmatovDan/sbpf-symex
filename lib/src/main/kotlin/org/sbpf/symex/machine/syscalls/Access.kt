@@ -1,0 +1,52 @@
+package org.sbpf.symex.machine.syscalls
+
+import io.ksmt.utils.asExpr
+import org.sbpf.symex.ir.Width
+import org.sbpf.symex.machine.SbpfResult
+import org.sbpf.symex.machine.check
+import org.sbpf.symex.machine.memory.ByteExpr
+import org.sbpf.symex.machine.memory.MemoryRegion
+import org.sbpf.symex.machine.memory.accessCondition
+import org.sbpf.symex.machine.memory.loadSymbolic
+import org.sbpf.symex.machine.memory.memoryModel
+import org.sbpf.symex.machine.memory.readByte
+import org.usvm.UBvSort
+import org.usvm.UExpr
+
+// On a live path, the entire range has been checked. The region is known only for a constant pointer.
+internal class CheckedRange(val address: UExpr<UBvSort>, val region: MemoryRegion?)
+
+internal fun Syscall.access(address: UExpr<UBvSort>, size: Int): CheckedRange? {
+    val layout = scope.calcOnState { memoryModel.layout }
+    val start = address.constant()
+    val violation = SbpfResult.AccessViolation(address, size, store = false)
+    if (start != null) {
+        val region = layout.findRegion(start, size, store = false)
+        if (region != null) return CheckedRange(address, region)
+        scope.doWithState { result = violation }
+        return null
+    }
+    val valid = layout.accessCondition(ctx, address, size, store = false)
+    // Keep distinct account errors on separate paths while allowing more checks on the live side.
+    for (space in layout.accountSpaceConditions(ctx, address, size, store = false).values) {
+        scope.check(ctx.mkOr(valid, ctx.mkNot(space))) { result = violation } ?: return null
+    }
+    scope.check(valid) { result = violation } ?: return null
+    return CheckedRange(address, null)
+}
+
+internal fun Syscall.readBytes(address: UExpr<UBvSort>, size: Int): List<ByteExpr>? {
+    if (size == 0) return emptyList()
+    val range = access(address, size) ?: return null
+    return scope.calcOnState {
+        if (range.region != null) {
+            val start = requireNotNull(address.constant())
+            List(size) { readByte(range.region, start + it.toULong()) }
+        } else {
+            List(size) {
+                val byte = loadSymbolic(ctx.mkBvAddExpr(address, ctx.mkBv(it.toLong(), 64u)), Width.W8)
+                ctx.mkBvExtractExpr(7, 0, byte).asExpr(ctx.bv8Sort)
+            }
+        }
+    }
+}
