@@ -74,7 +74,7 @@ class SbpfInterpreter(
             // Like return, the path is alive: it ended with an error, and the error is a result.
             is Exit.Trap -> scope.doWithState { result = SbpfResult.Failed(step.error) }
             is Exit.Call -> if (scope.checkCallDepth()) {
-                scope.doWithState { enterFunction(graph, graph.blockEntry(step.target), step.pc, step.next) }
+                scope.doWithState { enterFunction(graph, graph.blockEntry(step.target)) }
             }
             is Exit.Callx -> scope.callx(graph, step)
             is Exit.Syscall -> throw NotImplementedError("pc ${step.pc}: Syscall is not supported yet")

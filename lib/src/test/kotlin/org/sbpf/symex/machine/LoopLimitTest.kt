@@ -4,6 +4,7 @@ import org.sbpf.symex.ir.BinOp
 import org.sbpf.symex.ir.CmpOp
 import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Expr
+import org.sbpf.symex.ir.IrBlock
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.memory.BytesMode
 import org.sbpf.symex.machine.memory.InputSpec
@@ -17,6 +18,46 @@ class LoopLimitTest {
     private fun options(limit: Int?) = SbpfMachine.defaultOptions.copy(loopIterationLimit = limit)
 
     private val symbolicByte = InputSpec(ByteArray(32), BytesMode.Symbolic(1))
+
+    // The branch at 1 belongs to the caller. It must still count after both returns.
+    @Test
+    fun callerForkSurvivesNestedReturns() {
+        val ir = module(
+            function(
+                "entrypoint",
+                block(0, load(0, 1, Width.W8, reg(2)), exit = Exit.Next(1)),
+                block(1, exit = Exit.Branch(1, Expr.Cmp(CmpOp.Ult, reg(3), reg(1)), 2, 5)),
+                block(2, assign(2, 3, bin(BinOp.Add, reg(3), imm(1uL))), exit = Exit.Call(3, 6, 4)),
+                block(4, exit = Exit.Next(1, pc = 4)),
+                block(5, exit = Exit.Return(5)),
+            ),
+            function("outer", block(6, exit = Exit.Call(6, 8, 7)), block(7, exit = Exit.Return(7))),
+            function("inner", block(8, exit = Exit.Return(8))),
+        )
+        for (limit in listOf(0, 3)) {
+            val paths = SbpfMachine(ir, options(limit), input = symbolicByte).use { it.results() }
+            assertEquals((0..limit).map { it.toULong() }, paths.map { it.registers[3] }.sorted())
+        }
+    }
+
+    // Both frames branch at pc 1, but only the inner one forks there. The outer loop runs once concretely.
+    @Test
+    fun recursiveForkDoesNotCountInCaller() {
+        val ir = module(
+            function("entrypoint", block(0, assign(0, 3, imm(1uL)), exit = Exit.Next(1))),
+            function(
+                "recursive",
+                block(1, exit = Exit.Branch(1, Expr.Cmp(CmpOp.Eq, reg(3), imm(0uL)), 8, 2)),
+                block(2, exit = Exit.Branch(2, Expr.Cmp(CmpOp.Ne, reg(7), imm(0uL)), 8, 3)),
+                block(3, assign(3, 7, imm(1uL)), load(4, 3, Width.W8, reg(2)), exit = Exit.Call(5, 1, 6)),
+                block(6, assign(6, 3, imm(0uL)), exit = Exit.Next(1, pc = 7)),
+                block(8, exit = Exit.Return(8)),
+            ),
+        )
+        val paths = SbpfMachine(ir, options(0), recordTrace = true, input = symbolicByte).use { it.results() }
+        assertEquals(listOf(1, 2), paths.map { path -> path.pcs().count { it == 2uL } }.sorted())
+        assertTrue(paths.all { it.status == PathStatus.Success })
+    }
 
     // A loop bounded by the first byte of the instruction data: with limit L exactly the paths with 0..L
     // iterations finish, one per bound value.
@@ -61,6 +102,23 @@ class LoopLimitTest {
     // symbolic branch rejoin before the concrete loop test, so even a zero limit must retain all paths.
     @Test
     fun indirectLoopWithPrologueAfterBody() {
+        checkIndirectLoop(block(10, exit = Exit.Next(5, pc = 10)))
+    }
+
+    // Even when every block has a predecessor, the loop at 5 has a unique entrance from the prologue.
+    @Test
+    fun indirectLoopWithCyclicPrologue() {
+        checkIndirectLoop(
+            block(
+                10,
+                assign(10, 5, bin(BinOp.Add, reg(5), imm(1uL))),
+                exit = Exit.Branch(11, Expr.Cmp(CmpOp.Ult, reg(5), imm(2uL)), 10, 12),
+            ),
+            block(12, exit = Exit.Next(5, pc = 12)),
+        )
+    }
+
+    private fun checkIndirectLoop(vararg prologue: IrBlock) {
         val ir = module(
             function(
                 "entrypoint",
@@ -80,7 +138,7 @@ class LoopLimitTest {
                     exit = Exit.Branch(8, Expr.Cmp(CmpOp.Ult, reg(3), imm(2uL)), 5, 9),
                 ),
                 block(9, exit = Exit.Return(9)),
-                block(10, exit = Exit.Next(5, pc = 10)),
+                *prologue,
             ),
         )
         val paths = SbpfMachine(ir, options(0), input = symbolicByte).use { it.results() }

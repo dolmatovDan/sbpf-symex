@@ -34,6 +34,20 @@ class SbpfApplicationGraph(module: IrModule) : ApplicationGraph<IrFunction, Step
 
     internal val textVaddr = module.textVaddr
 
+    // A call at the end of .text can still fail in the callee. Overrun happens only if it returns.
+    private val overruns = HashMap<Step, Exit.Trap>()
+
+    internal fun returnSite(call: Step): Step = successors.getValue(call).singleOrNull() ?: overruns.getOrPut(call) {
+        syntheticTrap(call, Fault.ExecutionOverrun)
+    }
+
+    private fun syntheticTrap(after: Step, fault: Fault): Exit.Trap {
+        val trap = Exit.Trap(checkNotNull(after.pc) + 1, fault)
+        stepFunction[trap] = methodOf(after)
+        successors[trap] = emptyList()
+        return trap
+    }
+
     // A callx may land in the middle of a block. Keep the check preceding its instruction at the same pc.
     private val instructions by lazy {
         buildMap {
@@ -47,10 +61,7 @@ class SbpfApplicationGraph(module: IrModule) : ApplicationGraph<IrFunction, Step
                         val next = successors.getValue(step).single()
                         val after = next.pc ?: (next as Exit.Next).target
                         if (after == pc + 2) {
-                            val trap = Exit.Trap(pc + 1, Fault.UnsupportedInstruction)
-                            put(pc + 1, trap)
-                            stepFunction[trap] = methodOf(step)
-                            successors[trap] = emptyList()
+                            put(pc + 1, syntheticTrap(step, Fault.UnsupportedInstruction))
                         }
                     }
                 }
@@ -101,8 +112,8 @@ class SbpfApplicationGraph(module: IrModule) : ApplicationGraph<IrFunction, Step
     private fun function(entry: Int) = requireNotNull(functions[entry]) { "no function at pc $entry" }
 }
 
-// Starts of the blocks an exit leads to within the same control flow. Calls continue at the return site: where the
-// called function goes is callees' business. Shared by the application graph and the loop search.
+// Block starts within the same control flow, shared by the graph and the loop search. For calls this is the
+// return site. Direct targets are in callees, indirect targets are resolved at runtime via instructionAt.
 fun Exit.targets(): List<Int> = when (this) {
     is Exit.Next -> listOf(target)
     is Exit.Branch -> listOf(thenTarget, elseTarget)

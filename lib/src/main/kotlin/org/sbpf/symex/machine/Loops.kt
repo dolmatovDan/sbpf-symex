@@ -30,28 +30,33 @@ fun findLoops(module: IrModule): List<Loop> {
     val blocks = module.functions.flatMap { it.blocks }.associateBy { it.start }
     val exits = blocks.mapValues { it.value.exit }
     val successors = exits.mapValues { (_, exit) -> exit.targets().filter { it in blocks } }
-    val seen = mutableSetOf<Int>()
-    val loops = mutableListOf<Loop>()
+    val entries = module.functions.map { it.entry }
+    val reachable = mutableSetOf<Int>()
+    markReachable(entries, successors, reachable)
+    val loops = naturalLoops(successors.filterKeys { it in reachable } + (ROOT to entries), exits)
+    if (reachable.size == blocks.size || exits.values.none { it is Exit.Callx }) return loops
 
-    // Keep the entry graph intact. A callx may also reach code with no edge from any function entry. Search
-    // those regions separately. An edge back into a previous region cannot form a cycle with the new one
-    // and must not change the previous region's dominators.
-    fun search(entries: List<Int>) {
-        val reachable = reachableFrom(entries, successors, seen)
-        val edges = reachable.associateWith { node -> successors.getValue(node).filter { it in reachable } }
-        loops += naturalLoops(edges + (ROOT to entries), exits)
-        seen += reachable
+    // A callx may reach blocks with no edge from any function entry. An edge back into the entry graph
+    // cannot form a cycle with these blocks and must not change the entry graph's dominators.
+    val isolated = (blocks.keys - reachable).associateWith { node ->
+        successors.getValue(node).filterNot { it in reachable }
     }
+    return loops + naturalLoops(isolated + (ROOT to isolatedEntries(isolated)), exits)
+}
 
-    search(module.functions.map { it.entry })
-    if (exits.values.any { it is Exit.Callx }) {
-        // A prologue can follow the body in the IR. Start at blocks with no predecessors before choosing
-        // a representative in IR order for the remaining cycles without a static entry.
-        val entries = blocks.keys - seen - successors.values.flatten().toSet()
-        if (entries.isNotEmpty()) search(entries.toList())
-        for (start in blocks.keys) if (start !in seen) search(listOf(start))
+// Pick one representative per source strongly connected component, even if a prologue is itself a loop.
+// Among the roots of the first traversal, only a later root can reach an earlier one. Traversing them in
+// reverse removes all downstream roots, so the order of blocks cannot give a downstream loop a false entry.
+private fun isolatedEntries(successors: Map<Int, List<Int>>): List<Int> {
+    fun roots(starts: List<Int>): List<Int> = buildList {
+        val seen = mutableSetOf<Int>()
+        for (start in starts) {
+            if (start in seen) continue
+            add(start)
+            markReachable(listOf(start), successors, seen)
+        }
     }
-    return loops
+    return roots(roots(successors.keys.toList()).asReversed())
 }
 
 private fun naturalLoops(successors: Map<Int, List<Int>>, exits: Map<Int, Exit>): List<Loop> {
@@ -101,15 +106,13 @@ private fun forkPoints(header: Int, body: Set<Int>, exits: Map<Int, Exit>): Set<
         .toSet()
 }
 
-private fun reachableFrom(entries: List<Int>, successors: Map<Int, List<Int>>, skip: Set<Int>): Set<Int> {
-    val seen = linkedSetOf<Int>()
+private fun markReachable(entries: List<Int>, successors: Map<Int, List<Int>>, seen: MutableSet<Int>) {
     val work = ArrayDeque(entries)
     while (work.isNotEmpty()) {
         val node = work.removeFirst()
-        if (node in skip || !seen.add(node)) continue
+        if (!seen.add(node)) continue
         work += successors.getValue(node)
     }
-    return seen
 }
 
 // Iterative dominators: dom(root) = {root}, dom(n) = {n} ∪ ∩ dom(p) over the predecessors p, to a fixpoint.

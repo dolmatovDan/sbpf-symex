@@ -14,10 +14,8 @@ internal fun SbpfStepScope.checkCallDepth(): Boolean {
     return false
 }
 
-internal fun SbpfState.enterFunction(graph: SbpfApplicationGraph, target: Step, pc: Int, next: Int?) {
-    // A call at the end of .text can still fail in the callee. Overrun happens only if it returns.
-    val returnSite = next?.let(graph::blockEntry) ?: Exit.Trap(pc + 1, Fault.ExecutionOverrun)
-    callStack.push(graph.methodOf(target), returnSite)
+internal fun SbpfState.enterFunction(graph: SbpfApplicationGraph, target: Step) {
+    callStack.push(graph.methodOf(target), graph.returnSite(lastStep))
     val framePointer = nextFramePointer()
     val registers = registerExprs()
     memory.stack.push(REGISTER_COUNT)
@@ -27,10 +25,30 @@ internal fun SbpfState.enterFunction(graph: SbpfApplicationGraph, target: Step, 
 }
 
 internal fun SbpfState.returnToCaller() {
+    restoreCallerForkPoints()
     // The caller's r6–r10 are still in its frame. Only r0–r5 survive from the callee.
     val registers = memory.stack.pop()
     for (i in 0..5) memory.stack.writeRegister(i, checkNotNull(registers[i]))
     newStep(checkNotNull(callStack.pop()))
+}
+
+// StateLoopStatistic keeps counters per frame, but scans forkPoints by statement identity. In recursion the
+// same branch can be a fork in the callee only. Drop its forks up to the matching call, keeping the callx
+// dispatch itself in the caller. The full instruction history in pathNode stays intact.
+private fun SbpfState.restoreCallerForkPoints() {
+    var node = pathNode
+    var returns = 0
+    while (forkPoints.depth > 0) {
+        when (node.statement) {
+            is Exit.Return -> returns++
+            is Exit.Call, is Exit.Callx -> if (--returns == 0) return
+            else -> Unit
+        }
+        while (forkPoints.depth > 0 && forkPoints.statement.depth == node.depth) {
+            forkPoints = checkNotNull(forkPoints.parent)
+        }
+        node = checkNotNull(node.parent)
+    }
 }
 
 private fun SbpfState.nextFramePointer() =
@@ -80,5 +98,5 @@ private fun SbpfState.callSlot(graph: SbpfApplicationGraph, call: Exit.Callx, pc
         result = SbpfResult.Unsupported("pc ${call.pc}: missing instruction at callx target $pc")
         return
     }
-    enterFunction(graph, target, call.pc, call.next)
+    enterFunction(graph, target)
 }

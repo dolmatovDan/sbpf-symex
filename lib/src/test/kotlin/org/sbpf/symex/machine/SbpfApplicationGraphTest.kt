@@ -61,6 +61,20 @@ class SbpfApplicationGraphTest {
     }
 
     @Test
+    fun lastCallReturnSiteIsOutsideText() {
+        for (last in listOf(Exit.Call(0, 0, null), Exit.Callx(0, 1, null))) {
+            val caller = function("entrypoint", block(0, exit = last))
+            val g = SbpfApplicationGraph(module(caller))
+            val site = g.returnSite(last)
+            assertEquals(site, g.returnSite(last))
+            assertEquals(caller, g.methodOf(site))
+            assertEquals(emptyList(), g.successors(site).toList())
+            assertEquals(1, g.textSlots)
+            assertEquals(null, g.instructionAt(1))
+        }
+    }
+
+    @Test
     fun calls() {
         assertEquals(listOf(fail), graph.callees(call).toList())
         assertEquals(emptyList(), graph.callees(s5).toList())
