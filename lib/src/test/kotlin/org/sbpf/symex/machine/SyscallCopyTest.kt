@@ -1,6 +1,7 @@
 package org.sbpf.symex.machine
 
 import org.sbpf.symex.ir.BinOp
+import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.memory.DEFAULT_HEAP_SIZE
 import org.sbpf.symex.machine.memory.MM_HEAP_START
@@ -143,6 +144,37 @@ class SyscallCopyTest {
             SbpfMachine(copy("sol_memmove_", heap, 0uL, size), statsMode = StatsMode.Time).use {
                 assertTrue(it.results().single().detail.orEmpty().contains("store of $size bytes"))
                 assertEquals(mapOf("AccessViolation" to 1), it.stats()?.machine?.paths)
+            }
+        }
+    }
+
+    @Test
+    fun copyFromUntouchedStackKeepsConcreteZeroLength() {
+        for (name in names) {
+            for (version in listOf(0, 3)) {
+                val program = module(
+                    function(
+                        "entrypoint",
+                        block(
+                            0,
+                            assign(0, 1, imm(heap)),
+                            assign(1, 2, imm(MM_STACK_START)),
+                            assign(2, 3, imm(1uL)),
+                            exit = Exit.Syscall(3, 1u, name, 4),
+                        ),
+                        block(
+                            4,
+                            load(4, 3, Width.W8, reg(1)),
+                            assign(5, 1, imm(ULong.MAX_VALUE)),
+                            exit = Exit.Syscall(6, 1u, "sol_memset_", 7),
+                        ),
+                        block(7, exit = Exit.Return(7)),
+                    ),
+                    sbpfVersion = version,
+                )
+                val path = pathOf(program)
+                assertEquals(PathStatus.Success, path.status)
+                assertEquals(0uL, path.registers[3])
             }
         }
     }

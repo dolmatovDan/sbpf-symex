@@ -15,6 +15,7 @@ import org.usvm.UBvSort
 import org.usvm.UConcreteHeapRef
 import org.usvm.UExpr
 import org.usvm.api.fillRange
+import org.usvm.collection.array.UAllocatedArrayReading
 import org.usvm.collection.array.UArrayIndexLValue
 import org.usvm.collection.array.UArrayRegion
 import org.usvm.collection.array.UArrayRegionId
@@ -126,7 +127,7 @@ fun SbpfState.accountField(entry: Int, field: AccountField): UExpr<UBvSort> {
 }
 
 // The byte at offset in the input region as it is now (in mem).
-fun SbpfState.inputByte(offset: Int): ByteExpr = memory.read(memLValue(ctx.mkBv(key(MM_INPUT_START) + offset)))
+fun SbpfState.inputByte(offset: Int): ByteExpr = memByte(ctx.mkBv(key(MM_INPUT_START) + offset))
 
 // `size` bytes at offset in the input region as they are now, as one little-endian value.
 fun SbpfState.inputValue(offset: Int, size: Int): UExpr<UBvSort> = concatBytes(List(size) { inputByte(offset + it) })
@@ -172,7 +173,7 @@ internal fun SbpfState.readByte(region: MemoryRegion, addr: ULong): ByteExpr =
     if (region === memoryModel.layout.rodata) {
         ctx.mkBv(memoryModel.rodata[(addr - region.start).toInt()])
     } else {
-        memory.read(memLValue(ctx.mkBv(key(addr))))
+        memByte(ctx.mkBv(key(addr)))
     }
 
 // Writes value (its width is the store width) to [addr, addr + w/8); false means an AccessViolation, and then
@@ -192,7 +193,7 @@ fun SbpfState.loadSymbolic(addr: UExpr<UBvSort>, width: Width): UExpr<UBvSort> {
     val rodata = memoryModel.layout.rodata
     val bytes = List(width.bits / 8) { k ->
         val a = byteAddr(addr, k)
-        val fromMem = memory.read(memLValue(ctx.symbolicKey(a)))
+        val fromMem = memByte(ctx.symbolicKey(a))
         if (rodata.size == 0uL) {
             fromMem
         } else {
@@ -290,6 +291,19 @@ private fun SbpfState.mergedExtract(bytes: List<ByteExpr>): UExpr<UBvSort>? {
     }
     val high = low + 8 * bytes.size - 1
     return if (low == 0 && high == source.bits - 1) source else ctx.mkBvExtractExpr(high, low, source)
+}
+
+// USVM can defer a read from an empty copy source until composition with caller memory.
+// Our private mem starts at zero and has no caller. Keep copied zero bytes concrete.
+private fun SbpfState.memByte(index: UExpr<SbpfSizeSort>): ByteExpr {
+    val value = memory.read(memLValue(index))
+    if (value is UAllocatedArrayReading<*, *, *> &&
+        value.collection.collectionId.address == memoryModel.mem.address &&
+        value.collection.updates.isEmpty()
+    ) {
+        return ctx.mkBv(0.toByte())
+    }
+    return value
 }
 
 private fun SbpfState.memLValue(key: UExpr<SbpfSizeSort>) =
