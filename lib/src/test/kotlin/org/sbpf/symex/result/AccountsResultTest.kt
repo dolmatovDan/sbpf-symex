@@ -5,6 +5,7 @@ import org.sbpf.symex.ir.Expr
 import org.sbpf.symex.ir.ExtOp
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.PROGRAM_ID
+import org.sbpf.symex.machine.SbpfMachine
 import org.sbpf.symex.machine.assign
 import org.sbpf.symex.machine.at
 import org.sbpf.symex.machine.bin
@@ -62,6 +63,12 @@ class AccountsResultTest {
         val path = pathOf(program(*transfer), input())
         assertEquals(PathStatus.Success, path.status)
         assertEquals(2, path.accounts.size, "the duplicate is not a separate account")
+        val original = path.input.accounts
+        assertEquals(3, original.size)
+        assertEquals(2_000_000uL, original[0].state.lamports)
+        assertEquals(1_000_000uL, original[1].state.lamports)
+        assertContentEquals(data0, original[0].state.data)
+        assertContentEquals(data0, original[2].state.data)
         val (a, b) = path.accounts
         assertContentEquals(key0, a.key)
         assertContentEquals(PROGRAM_ID, a.owner)
@@ -79,6 +86,7 @@ class AccountsResultTest {
         val path = pathOf(program(store(0, Width.W64, at(1, 16), imm(0x5555555555555555uL))), input())
         assertEquals(PathStatus.Success, path.status)
         assertContentEquals(key0, path.accounts[0].key)
+        assertContentEquals(key0, path.input.accounts.first().state.key)
     }
 
     // The same writes, then exit with r0 = 1: the runtime rolls them back, the accounts are the initial ones.
@@ -93,6 +101,22 @@ class AccountsResultTest {
         assertEquals(1_000_000uL, b.lamports)
     }
 
+    @Test
+    fun changingResultArraysDoesNotChangeReplayInput() {
+        val success = pathOf(program(*transfer), input())
+        val failure = pathOf(program(*transfer, assign(7, 0, imm(1uL))), input())
+        for (path in listOf(success, failure)) {
+            val result = path.accounts.first()
+            result.key.fill(0)
+            result.owner.fill(0)
+            result.data.fill(0)
+            val original = path.input.accounts.first().state
+            assertContentEquals(key0, original.key)
+            assertContentEquals(PROGRAM_ID, original.owner)
+            assertContentEquals(data0, original.data)
+        }
+    }
+
     // A store by an address computed from instruction data (symbolic, constrained to the example's byte 3) lands in
     // the data like a constant one.
     @Test
@@ -104,5 +128,71 @@ class AccountsResultTest {
         )
         val data = pathOf(ir, input(ix = byteArrayOf(3))).accounts[0].data
         assertContentEquals(data0.copyOf().also { it[3] = 3 }, data)
+    }
+
+    // Duplicate.of indexes entries, including earlier duplicates. The second full account is at index 2.
+    @Test
+    fun repeatedEntriesKeepTheirFlags() {
+        val programId = PROGRAM_ID.copyOf()
+        val owner = ByteArray(32) { 7 }
+        val empty = BytesMode.Concrete(ByteArray(0))
+        val a = account(key0, programId, 1_000_000uL, ByteArray(0))
+        val b = InputEntry.Account(
+            AccountSpec(
+                Field.Concrete(key1),
+                owner,
+                Field.Concrete(ULong.MAX_VALUE),
+                empty,
+                isSigner = Field.Concrete(true),
+                executable = true,
+            ),
+        )
+        val entries = listOf(a, InputEntry.Duplicate(0), b, InputEntry.Duplicate(2))
+        val path = pathOf(program(), InputSpec(programId, empty, entries))
+        programId.fill(0)
+        owner.fill(0)
+        assertContentEquals(PROGRAM_ID, path.input.programId)
+        assertContentEquals(ByteArray(0), path.input.instructionData)
+        assertEquals(2, path.accounts.size)
+        assertContentEquals(key0, path.accounts[0].key)
+        assertContentEquals(key1, path.accounts[1].key)
+        assertEquals(4, path.input.accounts.size)
+        path.input.accounts.forEachIndexed { index, entry ->
+            val second = index >= 2
+            assertContentEquals(if (second) key1 else key0, entry.state.key)
+            assertContentEquals(if (second) ByteArray(32) { 7 } else PROGRAM_ID, entry.state.owner)
+            assertContentEquals(ByteArray(0), entry.state.data)
+            assertEquals(if (second) ULong.MAX_VALUE else 1_000_000uL, entry.state.lamports)
+            assertEquals(second, entry.state.executable)
+            assertEquals(second, entry.isSigner)
+            assertEquals(!second, entry.isWritable)
+        }
+    }
+
+    // Exit with the original signer bit. Overwriting the flag and instruction data must not change the replay input.
+    @Test
+    fun symbolicInputMatchesRegistersAfterClose() {
+        val spec = AccountSpec(Field.Symbolic, PROGRAM_ID, Field.Symbolic, BytesMode.Symbolic(1), Field.Symbolic)
+        val input = InputSpec(PROGRAM_ID, BytesMode.Symbolic(1), listOf(InputEntry.Account(spec)))
+        val ir = program(
+            load(0, 0, Width.W8, at(1, 9)),
+            load(1, 3, Width.W8, reg(2)),
+            load(2, 4, Width.W8, at(1, 16)),
+            load(3, 5, Width.W64, at(1, 80)),
+            load(4, 6, Width.W8, at(1, 96)),
+            store(5, Width.W8, at(1, 9), imm(1uL, Width.W8)),
+            store(6, Width.W8, reg(2), imm(0xABuL, Width.W8)),
+        )
+        val paths = SbpfMachine(ir, input = input).use { it.results() }
+        assertEquals(2, paths.size)
+        assertEquals(setOf(null, "Custom(1)"), paths.map { it.error }.toSet())
+        for (path in paths) {
+            val entry = path.input.accounts.single()
+            assertEquals(path.status == PathStatus.Failure, entry.isSigner)
+            assertEquals(path.registers[3].toByte(), path.input.instructionData.single())
+            assertEquals(path.registers[4].toByte(), entry.state.key.first())
+            assertEquals(path.registers[5], entry.state.lamports)
+            assertEquals(path.registers[6].toByte(), entry.state.data.single())
+        }
     }
 }
