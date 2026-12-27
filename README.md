@@ -57,7 +57,7 @@ IR (JSON, sbpf-lift lift)
 
 ### Сборка с локальным ядром
 
-Нужны JDK 21, исходники этой ветки, USVM `77006c586542c050137a082dfaaa4bd9d80367b3` (ветка `feat/syscalls-fill-range`) и `sbpf-ir` с Rust из его `rust-toolchain.toml`. До публикации передайте обе изменённые ревизии локально. Команды выполняются из корня `sbpf-symex` в одном shell. Укажите путь к отдельному рабочему дереву ядра. При первом запуске нужен доступ к дистрибутивам Gradle и зависимостям.
+Нужны JDK 21, исходники этой ветки, USVM `a67ae61c2c872c85daefd233803234a14b10b8b3` (ветка `feat/syscalls-fill-range`) и `sbpf-ir` с Rust из его `rust-toolchain.toml`. До публикации передайте обе изменённые ревизии локально. Команды выполняются из корня `sbpf-symex` в одном shell. Укажите путь к отдельному рабочему дереву ядра. При первом запуске нужен доступ к дистрибутивам Gradle и зависимостям.
 
 ```sh
 core=../usvm-syscalls-fill-range
@@ -241,7 +241,7 @@ sbpf-symex/
 | JDK | 21 | `brew install openjdk@21` |
 | Gradle | wrapper (`./gradlew`) | — |
 | Kotlin | 2.4.10 (плагин в `libs.versions.toml`) | — |
-| usvm | `77006c586` | локальные `org.usvm:usvm-core` и `org.usvm:usvm-util` |
+| usvm | `a67ae61c2` | локальные `org.usvm:usvm-core` и `org.usvm:usvm-util` |
 | KSMT | 0.5.26 — **та же, что в usvm** | Maven Central, `io.ksmt` |
 
 - `./gradlew` требует установленную Java. `foojay-resolver` в `settings.gradle.kts` скачивает JDK только для компиляции.
