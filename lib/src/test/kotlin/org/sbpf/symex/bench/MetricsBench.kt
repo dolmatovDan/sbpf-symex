@@ -33,12 +33,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-// Synthetic workloads for the run metrics (./gradlew bench): each grows one metric with its parameter. Timings come
+// Synthetic workloads for the run metrics (symex_gradle bench): each grows one metric with its parameter. Timings come
 // from StatsMode.Time runs (after warm-up, median of REPEATS), the shape of the formulas from one StatsMode.Full run,
 // whose walk would distort the times. Reports go to build/metrics/<workload>-<n>.json.
 @Tag("bench")
 class MetricsBench {
-    private val output: Path = Path(requireNotNull(System.getProperty("sbpf.metrics")) { "run with ./gradlew bench" })
+    private val output: Path =
+        Path(requireNotNull(System.getProperty("sbpf.metrics")) { "run with symex_gradle bench" })
     private val json = Json { prettyPrint = true }
     private val ix = InputSpec(ByteArray(32), BytesMode.Symbolic(8))
 

@@ -97,7 +97,7 @@ sealed interface SbpfResult {
     // instruction error.
     data object ErrorCode : SbpfResult
 
-    // The path ended with a VM error: a check failed or a trap was reached.
+    // The path ended with a VM error: a failed check, a trap, or a syscall without a continuation.
     data class Failed(val fault: Fault) : SbpfResult
 
     class SyscallError(

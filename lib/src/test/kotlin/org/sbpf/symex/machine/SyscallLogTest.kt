@@ -68,6 +68,13 @@ class SyscallLogTest {
     }
 
     @Test
+    fun logsAreIndependentOfInstructionTracing() {
+        val path = SbpfMachine(log("hi".encodeToByteArray()), recordTrace = false).use { it.results().single() }
+        assertTrue(path.trace.isEmpty())
+        assertEquals(listOf("hi"), path.programLogs)
+    }
+
+    @Test
     fun emptyOverrunAndBounds() {
         assertEquals(listOf(""), pathOf(log(byteArrayOf(), start = ULong.MAX_VALUE)).programLogs)
         val overrun = pathOf(log(byteArrayOf(65), next = null))
