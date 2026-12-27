@@ -1,10 +1,13 @@
 package org.sbpf.symex.machine
 
 import org.sbpf.symex.ir.Exit
+import org.sbpf.symex.ir.Expr
+import org.sbpf.symex.ir.Fault
 import org.sbpf.symex.ir.IrBlock
 import org.sbpf.symex.ir.IrFunction
 import org.sbpf.symex.ir.IrModule
 import org.sbpf.symex.ir.Step
+import org.sbpf.symex.ir.Stmt
 import org.usvm.statistics.ApplicationGraph
 
 // A step is a statement or a block exit. A statement's successor is the next step of its block; an exit's successors
@@ -28,6 +31,52 @@ class SbpfApplicationGraph(module: IrModule) : ApplicationGraph<IrFunction, Step
             }
         }
     }
+
+    internal val textVaddr = module.textVaddr
+
+    // A call at the end of .text can still fail in the callee. Overrun happens only if it returns.
+    private val overruns = HashMap<Step, Exit.Trap>()
+
+    internal fun returnSite(call: Step): Step = successors.getValue(call).singleOrNull() ?: overruns.getOrPut(call) {
+        syntheticTrap(call, Fault.ExecutionOverrun)
+    }
+
+    private fun syntheticTrap(after: Step, fault: Fault): Exit.Trap {
+        val trap = Exit.Trap(checkNotNull(after.pc) + 1, fault)
+        stepFunction[trap] = methodOf(after)
+        successors[trap] = emptyList()
+        return trap
+    }
+
+    // A callx may land in the middle of a block. Keep the check preceding its instruction at the same pc.
+    private val instructions by lazy {
+        buildMap {
+            for (block in blocks.values) {
+                for (step in steps(block)) {
+                    val pc = step.pc ?: continue
+                    putIfAbsent(pc, step)
+                    // In verified text a constant assignment spanning two slots is lddw. Its second slot has
+                    // opcode zero: a callx there traces that slot, then fails with UnsupportedInstruction.
+                    if (step is Stmt.Assign && step.value is Expr.Const) {
+                        val next = successors.getValue(step).single()
+                        val after = next.pc ?: (next as Exit.Next).target
+                        if (after == pc + 2) {
+                            put(pc + 1, syntheticTrap(step, Fault.UnsupportedInstruction))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // lift.rs adds a trap at the end if the last instruction can fall through (including a final two-slot lddw).
+    internal val textSlots by lazy {
+        val last = instructions.keys.max()
+        val exit = instructions.getValue(last)
+        if (exit is Exit.Trap && exit.error == Fault.ExecutionOverrun) last else last + 1
+    }
+
+    internal fun instructionAt(pc: Int): Step? = instructions[pc]
 
     private val predecessors = successors.entries
         .flatMap { (step, next) -> next.map { it to step } }
@@ -63,8 +112,8 @@ class SbpfApplicationGraph(module: IrModule) : ApplicationGraph<IrFunction, Step
     private fun function(entry: Int) = requireNotNull(functions[entry]) { "no function at pc $entry" }
 }
 
-// Starts of the blocks an exit leads to within the same control flow. Calls continue at the return site: where the
-// called function goes is callees' business. Shared by the application graph and the loop search.
+// Block starts within the same control flow, shared by the graph and the loop search. For calls this is the
+// return site. Direct targets are in callees, indirect targets are resolved at runtime via instructionAt.
 fun Exit.targets(): List<Int> = when (this) {
     is Exit.Next -> listOf(target)
     is Exit.Branch -> listOf(thenTarget, elseTarget)

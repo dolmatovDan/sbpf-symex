@@ -15,6 +15,8 @@ class TraceEntry(val pc: Int, val registers: List<UExpr<KBv64Sort>>)
 // Entries live in the state, not here: on a fork the copy inherits the history up to the fork point.
 class TraceObserver : UMachineObserver<SbpfState> {
     override fun onStatePeeked(state: SbpfState) {
+        // Resuming a symbolic callx is still the same instruction.
+        if (state.pendingSlots != null) return
         val step = state.lastStep
         // next without pc is not an instruction.
         val pc = step.pc ?: return

@@ -61,6 +61,20 @@ class SbpfApplicationGraphTest {
     }
 
     @Test
+    fun lastCallReturnSiteIsOutsideText() {
+        for (last in listOf(Exit.Call(0, 0, null), Exit.Callx(0, 1, null))) {
+            val caller = function("entrypoint", block(0, exit = last))
+            val g = SbpfApplicationGraph(module(caller))
+            val site = g.returnSite(last)
+            assertEquals(site, g.returnSite(last))
+            assertEquals(caller, g.methodOf(site))
+            assertEquals(emptyList(), g.successors(site).toList())
+            assertEquals(1, g.textSlots)
+            assertEquals(null, g.instructionAt(1))
+        }
+    }
+
+    @Test
     fun calls() {
         assertEquals(listOf(fail), graph.callees(call).toList())
         assertEquals(emptyList(), graph.callees(s5).toList())
@@ -87,6 +101,15 @@ class SbpfApplicationGraphTest {
         assertEquals(next3, graph.blockEntry(3))
         assertEquals(trap, graph.blockEntry(7))
         assertFailsWith<IllegalArgumentException> { graph.blockEntry(4) }
+    }
+
+    @Test
+    fun secondSlotTrapHasNoSuccessors() {
+        val f = function("f", block(0, assign(0, 3, imm(1uL)), exit = Exit.Return(2)))
+        val g = SbpfApplicationGraph(module(f))
+        val second = requireNotNull(g.instructionAt(1))
+        assertEquals(f, g.methodOf(second))
+        assertEquals(emptyList(), g.successors(second).toList())
     }
 
     @Test

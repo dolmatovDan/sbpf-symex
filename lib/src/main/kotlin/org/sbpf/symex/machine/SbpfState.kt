@@ -2,9 +2,9 @@ package org.sbpf.symex.machine
 
 import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
-import org.sbpf.symex.ir.Fault
 import org.sbpf.symex.ir.IrFunction
 import org.sbpf.symex.ir.Step
+import org.sbpf.symex.ir.VmFault
 import org.sbpf.symex.machine.memory.SbpfMemoryModel
 import org.usvm.PathNode
 import org.usvm.UBvSort
@@ -41,6 +41,8 @@ class SbpfState(
     // Set once by initializeMemory on the initial state; the layout and the array references are the same on every
     // path, the contents live in memory.
     var memoryModelOrNull: SbpfMemoryModel? = null,
+    // Non-null only while resolving a symbolic callx. Path constraints exclude slots already dispatched.
+    internal var pendingSlots: IntRange? = null,
 ) : UState<SbpfType, IrFunction, Step, SbpfContext, SbpfTarget, SbpfState>(
     ctx,
     ownership,
@@ -78,6 +80,7 @@ class SbpfState(
             result,
             trace,
             memoryModelOrNull,
+            pendingSlots,
         )
     }
 
@@ -87,15 +90,15 @@ class SbpfState(
 // One field for the path outcome: "finished" and "failed" are mutually exclusive, like JcMethodResult in JcState.
 // Names of the errors in runner terms are given by PathResult (result/PathResult.kt).
 sealed interface SbpfResult {
-    // The entry point's exit was executed with r0 = 0 and the runtime accepted the accounts.
+    // The root frame exited with r0 = 0 and the runtime accepted the accounts.
     data object Exited : SbpfResult
 
-    // The entry point's exit was executed with r0 != 0: the program's error code, which the runtime turns into an
+    // The root frame exited with r0 != 0: the program's error code, which the runtime turns into an
     // instruction error.
     data object ErrorCode : SbpfResult
 
-    // The path ended with a VM error: a check failed or a trap was reached.
-    data class Failed(val fault: Fault) : SbpfResult
+    // A VM fault reported by a check, a trap or the interpreter itself.
+    data class Failed(val fault: VmFault) : SbpfResult
 
     // A load or store of `width` bytes at addr outside the regions, or a store into a read-only one. Not an IR
     // Fault: the IR has no memory checks, the memory model decides (sbpf-ir/docs/ir.md, "load/store"). The address is

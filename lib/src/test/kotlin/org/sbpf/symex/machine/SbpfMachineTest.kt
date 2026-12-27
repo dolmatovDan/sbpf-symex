@@ -244,14 +244,7 @@ class SbpfMachineTest {
 
     @Test
     fun unsupportedStep() {
-        val ir = module(
-            function(
-                "entrypoint",
-                block(0, assign(0, 1, imm(0uL)), exit = Exit.Call(1, target = 3, next = 2)),
-                block(2, exit = Exit.Return(2)),
-            ),
-            function("callee", block(3, exit = Exit.Return(3))),
-        )
+        val ir = unsupportedSyscall()
         val error = assertFailsWith<NotImplementedError> { SbpfMachine(ir).use { it.analyze() } }
         assertContains(error.message.orEmpty(), "pc 1")
     }

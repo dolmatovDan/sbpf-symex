@@ -17,6 +17,7 @@ import org.sbpf.symex.machine.memory.BytesMode
 import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.module
 import org.sbpf.symex.machine.reg
+import org.sbpf.symex.machine.unsupportedSyscall
 import org.sbpf.symex.result.RunStats
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -103,18 +104,11 @@ class RunStatsTest {
     // A step that throws ends the run, but the report of what ran before it stays.
     @Test
     fun reportSurvivesFailedRun() {
-        val ir = module(
-            function(
-                "entrypoint",
-                block(0, assign(0, 1, imm(0uL)), exit = Exit.Call(1, target = 3, next = 2)),
-                block(2, exit = Exit.Return(2)),
-            ),
-            function("callee", block(3, exit = Exit.Return(3))),
-        )
+        val ir = unsupportedSyscall()
         SbpfMachine(ir, statsMode = StatsMode.Time).use { machine ->
             assertFailsWith<NotImplementedError> { machine.analyze() }
             val stats = assertNotNull(machine.stats())
-            assertEquals(1uL, stats.machine.steps, "the assign before the call")
+            assertEquals(1uL, stats.machine.steps, "the assign before the syscall")
             assertEquals(1, stats.queries.count, "the initial state")
             assertTrue(stats.machine.runNanos > 0)
         }

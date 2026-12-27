@@ -2,6 +2,7 @@ package org.sbpf.symex.machine
 
 import io.ksmt.expr.KBitVec64Value
 import org.sbpf.symex.ir.BinOp
+import org.sbpf.symex.ir.Exit
 import org.sbpf.symex.ir.Stmt
 import org.sbpf.symex.ir.Width
 import org.sbpf.symex.machine.memory.AccountField
@@ -56,6 +57,24 @@ class RuntimeChecksTest {
     )
 
     private fun errorOf(input: InputSpec, vararg statements: Stmt): String? = pathOf(program(*statements), input).error
+
+    @Test
+    fun onlyRootExitChecksBalance() = listOf(0, 3).forEach { version ->
+        val input = inputOf(account(1), account(2))
+        fun transfer(credit: Long) = module(
+            function(
+                "entrypoint",
+                block(0, exit = Exit.Call(0, target = 5, next = 1)),
+                block(1, *addLamports(1, 10424, credit), exit = Exit.Return(4)),
+            ),
+            function("debit", block(5, *addLamports(5, 80, -100), exit = Exit.Return(8))),
+            sbpfVersion = version,
+        )
+        val path = pathOf(transfer(100), input)
+        assertEquals(PathStatus.Success, path.status)
+        assertEquals(listOf(1_999_900uL, 2_000_100uL), path.accounts.map { it.lamports })
+        assertEquals("UnbalancedInstruction", pathOf(transfer(99), input).error)
+    }
 
     @Test
     fun balancedTransfer() {
