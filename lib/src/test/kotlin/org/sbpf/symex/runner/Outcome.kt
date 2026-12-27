@@ -5,7 +5,7 @@ import kotlinx.serialization.json.Json
 import org.sbpf.symex.result.PathStatus
 
 // Response of the sbpf-lift run runner (sbpf-ir/docs/runner.md, "Result"). Numbers are u64, hence ULong.
-// The machine does not compute compute_units, return_data and logs yet, so they are not read.
+// The machine omits compute units and return data.
 @Serializable
 class Outcome(
     val status: PathStatus,
@@ -16,6 +16,8 @@ class Outcome(
     val trace: List<List<ULong>>? = null,
     // Accounts after the run: no duplicates, in the order of their first entry; the initial ones on failure.
     val accounts: List<OutcomeAccount> = emptyList(),
+    // SyscallDiffTest compares only entries starting with "Program log: ".
+    val logs: List<String> = emptyList(),
 )
 
 // An account of the response: key and owner in base58, data in hex.

@@ -10,9 +10,12 @@ import org.sbpf.symex.machine.SbpfSizeSort
 import org.sbpf.symex.machine.SbpfState
 import org.sbpf.symex.machine.SbpfType
 import org.sbpf.symex.machine.bits
+import org.usvm.UBoolExpr
 import org.usvm.UBvSort
 import org.usvm.UConcreteHeapRef
 import org.usvm.UExpr
+import org.usvm.api.fillRange
+import org.usvm.collection.array.UAllocatedArrayReading
 import org.usvm.collection.array.UArrayIndexLValue
 import org.usvm.collection.array.UArrayRegion
 import org.usvm.collection.array.UArrayRegionId
@@ -71,7 +74,9 @@ fun SbpfState.initializeMemory(module: IrModule, input: InputSpec, heapSize: ULo
     val inputKey = key(MM_INPUT_START)
     for (range in inputLayout.inputRanges) {
         if (range.isEmpty()) continue
-        updateByteRegion { region -> copyInto(region, input0, range.first, inputKey + range.first, range.count()) }
+        updateByteRegion { region ->
+            copyInto(region, input0, mkBv(range.first), mkBv(inputKey + range.first), range.count(), trueExpr)
+        }
     }
     constrainBytes(input.ix, inputLayout.ixOffset)
     val keys = mutableListOf<UExpr<UBvSort>>()
@@ -122,7 +127,7 @@ fun SbpfState.accountField(entry: Int, field: AccountField): UExpr<UBvSort> {
 }
 
 // The byte at offset in the input region as it is now (in mem).
-fun SbpfState.inputByte(offset: Int): ByteExpr = memory.read(memLValue(ctx.mkBv(key(MM_INPUT_START) + offset)))
+fun SbpfState.inputByte(offset: Int): ByteExpr = memByte(ctx.mkBv(key(MM_INPUT_START) + offset))
 
 // `size` bytes at offset in the input region as they are now, as one little-endian value.
 fun SbpfState.inputValue(offset: Int, size: Int): UExpr<UBvSort> = concatBytes(List(size) { inputByte(offset + it) })
@@ -159,16 +164,17 @@ fun SbpfState.loadConst(addr: ULong, width: Width): UExpr<UBvSort>? {
     val model = memoryModel
     val n = width.bits / 8
     val region = model.layout.findRegion(addr, n, store = false) ?: return null
-    val bytes = List(n) { k ->
-        val byteAddr = addr + k.toULong()
-        if (region === model.layout.rodata) {
-            ctx.mkBv(model.rodata[(byteAddr - region.start).toInt()])
-        } else {
-            memory.read(memLValue(ctx.mkBv(key(byteAddr))))
-        }
-    }
+    val bytes = List(n) { k -> readByte(region, addr + k.toULong()) }
     return ctx.zextTo(Width.W64, concatBytes(bytes))
 }
+
+// The caller has checked the entire range against this region.
+internal fun SbpfState.readByte(region: MemoryRegion, addr: ULong): ByteExpr =
+    if (region === memoryModel.layout.rodata) {
+        ctx.mkBv(memoryModel.rodata[(addr - region.start).toInt()])
+    } else {
+        memByte(ctx.mkBv(key(addr)))
+    }
 
 // Writes value (its width is the store width) to [addr, addr + w/8); false means an AccessViolation, and then
 // nothing is written: the VM checks the whole access before touching memory.
@@ -187,7 +193,7 @@ fun SbpfState.loadSymbolic(addr: UExpr<UBvSort>, width: Width): UExpr<UBvSort> {
     val rodata = memoryModel.layout.rodata
     val bytes = List(width.bits / 8) { k ->
         val a = byteAddr(addr, k)
-        val fromMem = memory.read(memLValue(ctx.symbolicKey(a)))
+        val fromMem = memByte(ctx.symbolicKey(a))
         if (rodata.size == 0uL) {
             fromMem
         } else {
@@ -205,23 +211,50 @@ fun SbpfState.storeSymbolic(addr: UExpr<UBvSort>, value: UExpr<UBvSort>) {
     }
 }
 
+// The complete writable range fits in one slot, so the inclusive end cannot wrap.
+internal fun SbpfState.fillBytes(dst: UExpr<UBvSort>, value: UExpr<UBvSort>, size: Int) = with(ctx) {
+    memory.fillRange(memoryModel.mem, SbpfType, bv8Sort, symbolicKey(dst), mkBv(size), byteOf(value, 0), trueExpr)
+}
+
+// The caller checked the complete source and destination ranges. Capture mem before any writes.
+// For a symbolic source only one of the two guards can hold. The ro array is immutable.
+internal fun SbpfState.copyBytes(dst: UExpr<UBvSort>, src: UExpr<UBvSort>, size: Int) = with(ctx) {
+    val rodata = memoryModel.layout.rodata
+    val isRo = if (size.toULong() <= rodata.size) rodata.contains(ctx, src, size) else falseExpr
+    val dstKey = symbolicKey(dst)
+    updateByteRegion { region ->
+        val fromMem = if (isRo == trueExpr) {
+            region
+        } else {
+            copyInto(region, memoryModel.mem, symbolicKey(src), dstKey, size, mkNot(isRo))
+        }
+        if (isRo == falseExpr) {
+            fromMem
+        } else {
+            val offset = mkBvSubExpr(src, mkBv(rodata.start.toLong(), 64u))
+            copyInto(fromMem, memoryModel.ro, mkBvExtractExpr(31, 0, offset).asExpr(bv32Sort), dstKey, size, isRo)
+        }
+    }
+}
+
 // mem[dstKey, dstKey + size) := source[srcIdx, srcIdx + size), one ranged update. The last destination index is
 // inclusive (USymbolicArrayCopyAdapter.includesSymbolically).
 private fun SbpfState.copyInto(
     region: ByteRegion,
     source: UConcreteHeapRef,
-    srcIdx: Int,
-    dstKey: Int,
+    srcIdx: UExpr<SbpfSizeSort>,
+    dstKey: UExpr<SbpfSizeSort>,
     size: Int,
+    guard: UBoolExpr,
 ): ByteRegion = region.memcpy(
     srcRef = source,
     dstRef = memoryModel.mem,
     type = SbpfType,
     elementSort = ctx.bv8Sort,
-    fromSrcIdx = ctx.mkBv(srcIdx),
-    fromDstIdx = ctx.mkBv(dstKey),
-    toDstIdx = ctx.mkBv(dstKey + size - 1),
-    operationGuard = ctx.trueExpr,
+    fromSrcIdx = srcIdx,
+    fromDstIdx = dstKey,
+    toDstIdx = ctx.mkBvAddExpr(dstKey, ctx.mkBv(size - 1)),
+    operationGuard = guard,
     ownership = memory.ownership,
 )
 
@@ -258,6 +291,19 @@ private fun SbpfState.mergedExtract(bytes: List<ByteExpr>): UExpr<UBvSort>? {
     }
     val high = low + 8 * bytes.size - 1
     return if (low == 0 && high == source.bits - 1) source else ctx.mkBvExtractExpr(high, low, source)
+}
+
+// USVM can defer a read from an empty copy source until composition with caller memory.
+// Our private mem starts at zero and has no caller. Keep copied zero bytes concrete.
+private fun SbpfState.memByte(index: UExpr<SbpfSizeSort>): ByteExpr {
+    val value = memory.read(memLValue(index))
+    if (value is UAllocatedArrayReading<*, *, *> &&
+        value.collection.collectionId.address == memoryModel.mem.address &&
+        value.collection.updates.isEmpty()
+    ) {
+        return ctx.mkBv(0.toByte())
+    }
+    return value
 }
 
 private fun SbpfState.memLValue(key: UExpr<SbpfSizeSort>) =

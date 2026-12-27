@@ -20,6 +20,7 @@ class StatsObserver(private val stats: SbpfStats) : UMachineObserver<SbpfState> 
             result == SbpfResult.Exited -> "Exited"
             result == SbpfResult.ErrorCode -> "ErrorCode"
             result is SbpfResult.AccessViolation -> "AccessViolation"
+            result is SbpfResult.SyscallError -> "SyscallError.${result.reason}"
             result is SbpfResult.Failed -> "Failed.${result.fault}"
             result is SbpfResult.InstructionError -> "InstructionError.${result.name}"
             result is SbpfResult.Unsupported -> "Unsupported"

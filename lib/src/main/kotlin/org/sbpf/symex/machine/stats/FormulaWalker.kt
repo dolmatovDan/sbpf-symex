@@ -7,6 +7,7 @@ import org.usvm.UCollectionReading
 import org.usvm.UIsExpr
 import org.usvm.collection.array.UAllocatedArrayReading
 import org.usvm.collection.array.UInputArrayReading
+import org.usvm.collection.array.USymbolicArrayCopyAdapter
 import org.usvm.memory.UPinpointUpdateNode
 import org.usvm.memory.URangedUpdateNode
 import org.usvm.memory.USymbolicCollectionUpdates
@@ -87,26 +88,56 @@ internal class FormulaWalker {
         seen += visited
         val found = mutableListOf<UCollectionReading<*, *, *>>()
         val work = ArrayDeque<KExpr<*>>()
-        readings.forEach { work += logTerms(it.collection.updates) }
-        while (work.isNotEmpty()) {
-            val expr = work.removeLast()
-            if (!seen.add(expr)) continue
-            if (expr is UCollectionReading<*, *, *>) {
-                found += expr
-                work += logTerms(expr.collection.updates)
+        val logs = ArrayDeque<USymbolicCollectionUpdates<*, *>>()
+        val seenLogs: MutableSet<USymbolicCollectionUpdates<*, *>> = Collections.newSetFromMap(IdentityHashMap())
+        fun push(term: KExpr<*>) {
+            if (seen.add(term)) work += term
+        }
+        fun enqueue(log: USymbolicCollectionUpdates<*, *>) {
+            if (seenLogs.add(log)) logs += log
+        }
+        readings.forEach { enqueue(it.collection.updates) }
+        while (logs.isNotEmpty() || work.isNotEmpty()) {
+            while (logs.isNotEmpty()) {
+                collectLogTerms(logs.removeLast(), ::push, ::enqueue)
             }
-            work += children(expr)
+            while (work.isNotEmpty()) {
+                val expr = work.removeLast()
+                if (expr is UCollectionReading<*, *, *>) {
+                    found += expr
+                    enqueue(expr.collection.updates)
+                }
+                children(expr).forEach(::push)
+            }
         }
         return found
     }
 
-    // The terms a log puts into the solver: keys, guards and values of its writes, the logs of copy sources.
-    private fun logTerms(updates: USymbolicCollectionUpdates<*, *>): List<KExpr<*>> = updates.flatMap { node ->
-        when (node) {
-            is UPinpointUpdateNode<*, *> -> keyTerms(node.key) + node.guard + pinpointValue(node)
-            is URangedUpdateNode<*, *, *, *> -> listOf(node.guard) + logTerms(node.sourceCollection.updates)
+    // A copy can refer to a snapshot containing earlier copies of the same memory.
+    private fun collectLogTerms(
+        updates: USymbolicCollectionUpdates<*, *>,
+        push: (KExpr<*>) -> Unit,
+        enqueue: (USymbolicCollectionUpdates<*, *>) -> Unit,
+    ) {
+        for (node in updates) {
+            push(node.guard)
+            when (node) {
+                is UPinpointUpdateNode<*, *> -> {
+                    keyTerms(node.key).forEach(push)
+                    push(pinpointValue(node))
+                }
+                is URangedUpdateNode<*, *, *, *> -> {
+                    enqueue(node.sourceCollection.updates)
+                    val adapter = node.adapter
+                    if (adapter is USymbolicArrayCopyAdapter<*, *, *>) {
+                        keyTerms(adapter.srcFrom).forEach(push)
+                        keyTerms(adapter.dstFrom).forEach(push)
+                        keyTerms(adapter.dstTo).forEach(push)
+                    }
+                }
+            }
         }
-    }.toList()
+    }
 
     // A key is a term (allocated arrays) or a pair of a reference and an index (input arrays).
     private fun keyTerms(key: Any?): List<KExpr<*>> = when (key) {

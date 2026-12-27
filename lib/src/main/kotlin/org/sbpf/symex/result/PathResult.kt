@@ -41,6 +41,7 @@ class PathResult(
     // The accounts after the run, like accounts in the runner's response: no duplicates, in the order of their first
     // entry; on Failure the accounts as they were, since the runtime rolls the changes back.
     val accounts: List<AccountResult> = emptyList(),
+    val programLogs: List<String> = emptyList(),
 )
 
 // All values are materialized before the machine closes. Repeated entries share the same account and effective flags.
@@ -72,12 +73,17 @@ fun SbpfState.toPathResult(): PathResult {
             val code = registers[0]
             Triple(PathStatus.Failure, exitCodeError(code), "exit with r0 = 0x${code.toString(16)}")
         }
+        is SbpfResult.SyscallError -> Triple(PathStatus.Failure, "ProgramFailedToComplete", result.detail(this))
         is SbpfResult.Failed -> Triple(PathStatus.Failure, "ProgramFailedToComplete", result.fault.name)
         is SbpfResult.AccessViolation -> {
             val addr = valueOf(result.addr)
             val kind = if (result.store) "store" else "load"
             val detail = "AccessViolation: $kind of ${result.width} bytes at 0x${addr.toString(16)}"
-            val name = memoryModel.layout.accessViolationName(addr, result.width, result.store)
+            val name = if (result.width > Int.MAX_VALUE.toULong()) {
+                "ProgramFailedToComplete"
+            } else {
+                memoryModel.layout.accessViolationName(addr, result.width.toInt(), result.store)
+            }
             Triple(PathStatus.Failure, name, detail)
         }
         is SbpfResult.InstructionError -> Triple(PathStatus.Failure, result.name, result.name)
@@ -88,7 +94,16 @@ fun SbpfState.toPathResult(): PathResult {
         val initial = input.accounts[laid.entry].state
         if (status == PathStatus.Success) finalAccount(laid, initial) else initial.snapshot()
     }
-    return PathResult(status, error, detail, registers, traceValues(), input, accounts)
+    return PathResult(
+        status,
+        error,
+        detail,
+        registers,
+        traceValues(),
+        input,
+        accounts,
+        programLogs = programLogs.map { it.render(this) },
+    )
 }
 
 // Even the instruction bytes can be overwritten in mem. Only input0 and the account field symbols keep their values.

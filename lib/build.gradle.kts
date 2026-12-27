@@ -6,19 +6,26 @@ plugins {
     alias(libs.plugins.detekt)
 }
 
+val publishHint = "Publish usvm-util and usvm-core with fillRange to Maven Local first (see README)."
+require(providers.gradleProperty("localUsvm").isPresent) { "Missing -PlocalUsvm. $publishHint" }
+val localUsvmVersion = providers.gradleProperty("localUsvmVersion").orNull
+    ?.takeIf { it.isNotBlank() } ?: error("Missing -PlocalUsvmVersion. $publishHint")
+
 repositories {
     mavenCentral()
-    // usvm is not on Maven Central: JitPack builds it from a commit hash and serves only its group.
     exclusiveContent {
-        forRepository { maven("https://jitpack.io") }
-        filter { includeGroup("com.github.UnitTestBot.usvm") }
+        forRepository { mavenLocal() }
+        filter {
+            includeModule("org.usvm", "usvm-core")
+            includeModule("org.usvm", "usvm-util")
+        }
     }
 }
 
 dependencies {
     implementation(platform(libs.kotlin.bom))
     // No exclude for io.ksmt: KSMT versions match usvm's (libs.versions.toml).
-    implementation(libs.usvm.core)
+    implementation("org.usvm:usvm-core:$localUsvmVersion")
     implementation(libs.ksmt.core)
     implementation(libs.ksmt.yices)
     implementation(libs.kotlinx.collections.immutable)

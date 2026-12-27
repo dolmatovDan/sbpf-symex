@@ -6,6 +6,7 @@ import org.sbpf.symex.ir.Fault
 import org.sbpf.symex.ir.IrFunction
 import org.sbpf.symex.ir.Step
 import org.sbpf.symex.machine.memory.SbpfMemoryModel
+import org.sbpf.symex.machine.syscalls.ProgramLog
 import org.usvm.PathNode
 import org.usvm.UBvSort
 import org.usvm.UCallStack
@@ -38,6 +39,7 @@ class SbpfState(
     var result: SbpfResult? = null,
     // Written by TraceObserver if tracing is enabled. Immutable list: the copy shares it with the original.
     var trace: PersistentList<TraceEntry> = persistentListOf(),
+    var programLogs: PersistentList<ProgramLog> = persistentListOf(),
     // Set once by initializeMemory on the initial state; the layout and the array references are the same on every
     // path, the contents live in memory.
     var memoryModelOrNull: SbpfMemoryModel? = null,
@@ -77,6 +79,7 @@ class SbpfState(
             targets.clone(),
             result,
             trace,
+            programLogs,
             memoryModelOrNull,
         )
     }
@@ -94,13 +97,20 @@ sealed interface SbpfResult {
     // instruction error.
     data object ErrorCode : SbpfResult
 
-    // The path ended with a VM error: a check failed or a trap was reached.
+    // The path ended with a VM error: a failed check, a trap, or a syscall without a continuation.
     data class Failed(val fault: Fault) : SbpfResult
+
+    class SyscallError(
+        val reason: String,
+        val detail: SbpfState.() -> String = { reason },
+    ) : SbpfResult
 
     // A load or store of `width` bytes at addr outside the regions, or a store into a read-only one. Not an IR
     // Fault: the IR has no memory checks, the memory model decides (sbpf-ir/docs/ir.md, "load/store"). The address is
     // kept because the runtime names the error after where it points (an account's data or not).
-    class AccessViolation(val addr: UExpr<UBvSort>, val width: Int, val store: Boolean) : SbpfResult
+    class AccessViolation(val addr: UExpr<UBvSort>, val width: ULong, val store: Boolean) : SbpfResult {
+        constructor(addr: UExpr<UBvSort>, width: Int, store: Boolean) : this(addr, width.toULong(), store)
+    }
 
     // The runtime rejected the program's changes after exit (instruction_accounts.rs): the error as the runner names
     // it.

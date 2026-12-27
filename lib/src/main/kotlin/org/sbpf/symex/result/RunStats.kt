@@ -20,8 +20,8 @@ class MachineStats(
     // The initial state and the machine loop.
     val runNanos: Long,
     val steps: ULong,
-    // Finished paths by outcome: Exited, Failed.<fault>, AccessViolation, Unreachable, Unfinished (terminated without
-    // a result). Paths cut by the loop limiter are not here.
+    // Path counts by outcome, including SyscallError.<reason>. Unfinished means termination without a result.
+    // Paths cut by the loop limiter are excluded.
     val paths: Map<String, Int>,
     val forks: ForkStats,
 )
@@ -91,9 +91,9 @@ class FormulaStats(
     val readingLog: Histogram,
     // The log of each distinct read, once per run.
     val uniqueReadingLog: Histogram,
-    // r0–r10 of every reachable finished path, and every value stored to memory (stores that end in an
-    // AccessViolation store nothing and are not counted).
+    // r0–r10 of every reachable finished path.
     val registerDepth: Histogram,
+    // Values of successful IR Store instructions. Syscall writes are internal to the model.
     val storedValueDepth: Histogram,
 )
 
