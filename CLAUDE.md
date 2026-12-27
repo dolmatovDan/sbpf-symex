@@ -55,7 +55,7 @@ The oracle is the real runner (`sbpf-lift run`, Mollusk = agave 4.3), never a ha
 
 ## Environment pitfalls
 
-- USVM must provide `org.usvm.api.fillRange`. Build commit `705a0eafc4b47f1369177d400c38379212fd5a53` with its own Gradle 8.11 and publish `org.usvm:usvm-util` and `org.usvm:usvm-core` under one revision-specific version to the same Maven Local directory. This project uses Gradle 9.8.2 and resolves both modules exclusively there.
+- USVM must provide `org.usvm.api.fillRange`. Build commit `32ab5a1a4817147c89077d4bdc02f69b99f9ba1e` with its own Gradle 8.11 and publish `org.usvm:usvm-util` and `org.usvm:usvm-core` under one revision-specific version to the same Maven Local directory. This project uses Gradle 9.8.2 and resolves both modules exclusively there.
 - All `io.ksmt:*` must match usvm's version exactly (0.5.26, also `kotlinx-collections-immutable` 0.3.8); Gradle silently upgrades on conflict and usvm then fails at runtime with `NoSuchMethodError`.
 - Native Yices exists only for linux-x64, mac-arm, windows-x64.
 
