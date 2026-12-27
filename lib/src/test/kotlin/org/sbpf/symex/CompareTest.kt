@@ -3,6 +3,7 @@ package org.sbpf.symex
 import org.sbpf.symex.machine.REGISTER_COUNT
 import org.sbpf.symex.machine.memory.decodeBase58
 import org.sbpf.symex.result.AccountResult
+import org.sbpf.symex.result.ConcreteInput
 import org.sbpf.symex.result.PathResult
 import org.sbpf.symex.result.PathStatus
 import org.sbpf.symex.runner.Outcome
@@ -13,6 +14,7 @@ import kotlin.test.assertFailsWith
 
 // The comparison function itself: on real examples the machine and runner agree, so the mismatch branches never run.
 class CompareTest {
+    private val input = ConcreteInput(ByteArray(32), ByteArray(0), emptyList())
     private val registers = List(REGISTER_COUNT) { it.toULong() }
     private val trace = listOf(registers + 0uL, registers + 1uL)
     private val outcome = Outcome(PathStatus.Success, registers = registers + 1uL, trace = trace)
@@ -22,7 +24,7 @@ class CompareTest {
         error: String? = null,
         trace: List<List<ULong>> = this.trace,
         accounts: List<AccountResult> = emptyList(),
-    ) = PathResult(status, error, detail = null, registers, trace, accounts)
+    ) = PathResult(status, error, detail = null, registers, trace, input, accounts)
 
     @Test
     fun same() = compareWithRunner(listOf(path()), outcome)

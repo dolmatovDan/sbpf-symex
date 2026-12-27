@@ -18,6 +18,7 @@ import org.sbpf.symex.machine.memory.InputEntry
 import org.sbpf.symex.machine.memory.InputSpec
 import org.sbpf.symex.machine.memory.decodeBase58
 import org.sbpf.symex.machine.memory.decodeHex
+import org.sbpf.symex.result.ConcreteInput
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.ExperimentalPathApi
@@ -42,13 +43,17 @@ class SbpfRunner(sbpfIr: Path) {
 
     // overrides replace fields of the example (e.g. instruction_data), so that a test can vary one example.
     fun run(example: Path, version: Int, overrides: Map<String, JsonElement> = emptyMap()): Outcome =
-        withTempDir { dir ->
-            // Paths in an example are relative to its file, but the copy lives in another directory.
-            val program = JsonPrimitive(programOf(example, version).toString())
-            val copy = JsonObject(readExample(example) + overrides + ("program" to program))
-            val file = dir.resolve(example.fileName).apply { writeText(copy.toString()) }
-            OutcomeJson.decodeFromString<Outcome>(execute("run", file.toString(), "--registers", "--trace"))
-        }
+        run(programOf(example, version), JsonObject(readExample(example) + overrides))
+
+    // Replay a path without consulting the example: every input value comes from the path's model.
+    fun run(program: Path, input: ConcreteInput): Outcome = run(program, input.toRunnerJson())
+
+    private fun run(program: Path, input: JsonObject): Outcome = withTempDir { dir ->
+        // The temporary file lives in a different directory, so the program path must be absolute.
+        val json = JsonObject(input + ("program" to JsonPrimitive(program.absolute().toString())))
+        val file = dir.resolve("input.json").apply { writeText(json.toString()) }
+        OutcomeJson.decodeFromString<Outcome>(execute("run", file.toString(), "--registers", "--trace"))
+    }
 
     // sBPF versions the example runs on: an example on .v0.so is built for v0 and v3, one on .v3.so only for v3
     // (jmp32 exists only in v3).
